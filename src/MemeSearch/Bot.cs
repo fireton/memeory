@@ -56,7 +56,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         var message = update.Field("message");
         if (Telegram.FromOwner(message, owner) && message.String("text") is { } query)
         {
-            try { await Handle(query.Trim(), stop); }
+            try { await Handle(query.Trim(), message.Field("reply_to_message").Number("message_id"), stop); }
             catch (TelegramError error) when (error.Code is 400 or 403)
             {
                 Console.Error.WriteLine($"Telegram could not present result: {error.Code}");
@@ -65,7 +65,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         await store.Enqueue(null, offset);
     }
 
-    private async Task Handle(string query, CancellationToken stop)
+    private async Task Handle(string query, long replyTo, CancellationToken stop)
     {
         Task Reply(string text) => telegram.Send(owner, text, stop);
         var parts = query.Split(' ', 2, StringSplitOptions.TrimEntries);
@@ -88,7 +88,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 await Reply($"{(stats.Length == 0 ? BotText.EmptyQueue : stats)}\n\n{budget}{paused}");
                 return;
             case "/score":
-                await Reply(await Score(argument));
+                await Reply(await Score(argument, replyTo));
                 return;
             case "/scope":
                 if (argument is not ("main" or "buffer" or "all") || argument == "buffer" && allowed.Length < 2)
@@ -136,13 +136,17 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         if (hits.Length > 1 && await TryAlbum(hits, stop)) return;
         foreach (var hit in hits)
         {
-            try { await telegram.Copy(owner, hit.Id, stop); }
+            JsonElement sent;
+            try { sent = await telegram.Copy(owner, hit.Id, stop); }
             catch (TelegramError error) when (error.Code is 400 or 403)
             {
                 var link = hit.Id.Link(channels[hit.Id.Chat]);
                 var description = hit.Description[..Math.Min(hit.Description.Length, 500)];
-                await Reply($"{description}\n{link}");
+                sent = await telegram.Send(owner, $"{description}\n{link}", stop);
             }
+            var sentId = sent.Number("message_id");
+            if (sentId is > 0 and <= int.MaxValue)
+                await store.SaveDelivered(owner, [new((int)sentId, hit.Id)]);
         }
     }
 
@@ -152,20 +156,51 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         return scope == "all" ? allowed : allowed.Where(id => MvpOptions.Scope(id) == scope).ToArray();
     }
 
-    private async Task<string> Score(string argument)
+    private async Task<string> Score(string argument, long replyTo)
     {
         var parts = argument.Split(' ', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var messageId) || messageId <= 0 ||
-            parts[1].Length > 512 || Search.Normalize(parts[1]) is not { Length: > 0 } normalized)
+        var query = argument;
+        Publication? source = null;
+        int messageId;
+        if (replyTo is > 0 and <= int.MaxValue)
+        {
+            var result = await store.Delivered(owner, (int)replyTo);
+            if (result is null) return BotText.ScoreUnknownReply;
+            if (result.AlbumId is not null)
+            {
+                if (parts.Length != 2 || !parts[0].StartsWith('#') ||
+                    !int.TryParse(parts[0].AsSpan(1), out var index) || index is < 1 or > 10)
+                    return BotText.ScoreAlbumUsage;
+                result = await store.Delivered(owner, (int)replyTo, index);
+                if (result is null) return BotText.ScoreAlbumMissing;
+                query = parts[1];
+            }
+            source = result.Source;
+            messageId = result.Source.Message;
+        }
+        else
+        {
+            if (parts.Length != 2) return BotText.ScoreUsage;
+            query = parts[1];
+            if (Publication.TryParse(parts[0], channels, out var linked))
+            {
+                source = linked;
+                messageId = linked.Message;
+            }
+            else if (!int.TryParse(parts[0], out messageId) || messageId <= 0) return BotText.ScoreUsage;
+        }
+        if (query.Length > 512 || Search.Normalize(query) is not { Length: > 0 } normalized)
             return BotText.ScoreUsage;
 
+        var filter = await SearchChannels();
+        if (source is { } specified && !filter.Contains(specified.Chat)) return BotText.ScoreOutsideScope;
         if (api is null) return BotText.ScoreUnavailable;
-        var (embedding, _) = await cache.Get(parts[1], api);
+        var (embedding, _) = await cache.Get(query, api);
         if (embedding is null)
             return api.BillingIssue is { } issue ? BotText.OpenAiBilling(issue) : BotText.ScoreUnavailable;
 
-        var filter = await SearchChannels();
         var positions = await store.SemanticPositions(messageId, embedding, filter);
+        if (source is { } resolved) positions = positions.Where(p => p.Id == resolved).ToArray();
         if (positions.Length == 0) return BotText.Unknown;
         if (positions.Length > 1) return BotText.ScoreAmbiguous;
 
@@ -190,7 +225,15 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 else if (archived.TryGetValue(hit.Id, out var photo)) photos.Add(photo);
                 else return false;
             }
-            await telegram.SendAlbum(owner, photos, stop);
+            var sent = await telegram.SendAlbum(owner, photos, stop);
+            var ids = sent.EnumerateArray().Select(msg => msg.Number("message_id")).ToArray();
+            if (ids.Length == hits.Length && ids.All(id => id is > 0 and <= int.MaxValue)
+                && ids.Distinct().Count() == ids.Length)
+            {
+                var albumId = (int)ids[0];
+                var delivered = ids.Select((id, i) => new DeliveredResult((int)id, hits[i].Id, albumId, i + 1)).ToArray();
+                await store.SaveDelivered(owner, delivered);
+            }
             return true;
         }
         catch (Exception e) when (e is TelegramError { Code: 400 or 403 } or IOException or InvalidDataException

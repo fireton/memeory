@@ -69,7 +69,7 @@ public sealed class Telegram : IDisposable
             chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption = ""
         }, stop);
 
-    public async Task SendAlbum(long owner, IReadOnlyList<AlbumPhoto> photos, CancellationToken stop)
+    public async Task<JsonElement> SendAlbum(long owner, IReadOnlyList<AlbumPhoto> photos, CancellationToken stop)
     {
         using var request = new MultipartFormDataContent();
         var items = new List<object>();
@@ -87,7 +87,7 @@ public sealed class Telegram : IDisposable
         }
         request.Add(new StringContent(owner.ToString(CultureInfo.InvariantCulture)), "chat_id");
         request.Add(new StringContent(JsonSerializer.Serialize(items)), "media");
-        await Call("sendMediaGroup", request, stop);
+        return await Call("sendMediaGroup", request, stop);
     }
 
     public async Task<byte[]> Download(string fileId, CancellationToken stop)
@@ -146,7 +146,7 @@ public static class BotText
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
         /scope main | buffer | all — выбрать канал
         /wide запрос — широкий поиск, до 10 результатов
-        /score ID запрос — оценка совпадения для конкретного мема
+        /score запрос — оценка совпадения в ответ на найденный мем
         /stats — очередь и расход за сутки
         /remove ссылка — убрать пост из поиска
         /reindex ссылка — повторно обработать пост
@@ -154,7 +154,11 @@ public static class BotText
     public const string NoResults = "Ничего не найдено.";
     public const string NoCloseResults = "Близких совпадений не нашёл. Попробуй /wide с тем же запросом.";
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
-    public const string ScoreUsage = "Напиши /score, ID сообщения и запрос. Например: /score 279 девушка с кружкой.";
+    public const string ScoreUsage = "Ответь на картинку командой /score запрос или пришли /score <ссылка на пост> запрос.";
+    public const string ScoreUnknownReply = "Эта картинка не связана с выдачей бота. Пришли /score <ссылка на исходный пост> запрос.";
+    public const string ScoreAlbumUsage = "Для альбома укажи номер картинки в порядке выдачи. Например: /score #3 девушка с кружкой.";
+    public const string ScoreAlbumMissing = "В этом альбоме нет картинки с таким номером.";
+    public const string ScoreOutsideScope = "Этот пост вне текущей области поиска. Сначала выбери канал через /scope.";
     public const string ScoreUnavailable = "Не удалось получить эмбеддинг запроса для расчёта сходства.";
     public const string ScoreAmbiguous = "Такой ID есть в обоих каналах. Сначала выбери канал через /scope.";
     public const string EmptyQueue = "Заданий пока нет.";

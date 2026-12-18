@@ -8,6 +8,7 @@ public record SourcePost(Publication Id, string Scope, string Source, string Loc
 public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
 public record SearchHit(Publication Id, string Description, string? AlbumFileId = null, string? ExportFingerprint = null);
 public record SemanticPosition(Publication Id, double Distance, long Rank);
+public record DeliveredResult(int ReturnedId, Publication Source, int? AlbumId = null, int? AlbumPosition = null);
 
 public sealed class MvpStore(string connection) : IAsyncDisposable
 {
@@ -45,9 +46,9 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
 
     public async Task Check() =>
         await Scalar("""
-            SELECT count(j.album_file_id)
-            FROM memeory.index_jobs j JOIN memeory.memes m USING (chat_id,message_id)
-            WHERE false
+            SELECT (SELECT count(j.album_file_id) FROM memeory.index_jobs j
+                    JOIN memeory.memes m USING (chat_id,message_id) WHERE false)
+                 + (SELECT count(*) FROM memeory.delivered_results WHERE false)
             """);
 
     public async Task<long> Offset() => Convert.ToInt64(await Scalar(
@@ -222,6 +223,37 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
 
     public Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5, bool wide = false) =>
         Find(normalized, channels, () => Task.FromResult(embedding), limit, wide);
+
+    public async Task SaveDelivered(long owner, IReadOnlyList<DeliveredResult> results)
+    {
+        await using var cmd = Query("""
+            INSERT INTO memeory.delivered_results (owner_id,returned_id,chat_id,message_id,album_id,album_position)
+            SELECT $1,returned_id,chat_id,message_id,nullif(album_id,0),nullif(album_position,0)
+            FROM unnest($2::integer[],$3::bigint[],$4::integer[],$5::integer[],$6::integer[])
+                AS r(returned_id,chat_id,message_id,album_id,album_position)
+            ON CONFLICT (owner_id,returned_id) DO UPDATE SET chat_id=excluded.chat_id,
+                message_id=excluded.message_id,album_id=excluded.album_id,album_position=excluded.album_position
+            """, owner, results.Select(r => r.ReturnedId).ToArray(),
+            results.Select(r => r.Source.Chat).ToArray(), results.Select(r => r.Source.Message).ToArray(),
+            results.Select(r => r.AlbumId ?? 0).ToArray(), results.Select(r => r.AlbumPosition ?? 0).ToArray());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<DeliveredResult?> Delivered(long owner, int returnedId, int? albumPosition = null)
+    {
+        await using var cmd = Query("""
+            SELECT chosen.returned_id,chosen.chat_id,chosen.message_id,chosen.album_id,chosen.album_position
+            FROM memeory.delivered_results reply
+            JOIN memeory.delivered_results chosen ON chosen.owner_id=reply.owner_id AND
+                CASE WHEN $3=0 THEN chosen.returned_id=reply.returned_id
+                     ELSE chosen.album_id=reply.album_id AND chosen.album_position=$3 END
+            WHERE reply.owner_id=$1 AND reply.returned_id=$2
+            """, owner, returnedId, albumPosition ?? 0);
+        await using var row = await cmd.ExecuteReaderAsync();
+        if (!await row.ReadAsync()) return null;
+        return new(row.GetInt32(0), new(row.GetInt64(1), row.GetInt32(2)),
+            row.IsDBNull(3) ? null : row.GetInt32(3), row.IsDBNull(4) ? null : row.GetInt32(4));
+    }
 
     public async Task<SemanticPosition[]> SemanticPositions(int messageId, float[] embedding, long[] channels)
     {

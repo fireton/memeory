@@ -165,7 +165,9 @@ public class MvpTests
 
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         int calls = 0;
-        string? reply = null;
+        List<string> replies = [];
+        await store.SaveDelivered(42,
+            [new(700, new(channel, 280), 700, 1), new(701, id, 700, 2), new(702, id)]);
         using var api = new OpenAi(new StubHttp(async (request, token) =>
         {
             calls++;
@@ -182,13 +184,18 @@ public class MvpTests
             if (request.RequestUri!.AbsolutePath.EndsWith("/sendMessage", StringComparison.Ordinal))
             {
                 var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
-                reply = body.String("text");
+                replies.Add(body.String("text")!);
                 return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
             }
-            if (reply is not null) stop.Cancel();
+            if (replies.Count > 0) stop.Cancel();
             using var updates = JsonDocument.Parse("""
-                {"ok":true,"result":[{"update_id":300,"message":{"text":"/score 279 девушка с кружкой",
-                   "chat":{"id":42,"type":"private"},"from":{"id":42}}}]}
+                {"ok":true,"result":[
+                  {"update_id":300,"message":{"text":"/score 279 девушка с кружкой","chat":{"id":42,"type":"private"},"from":{"id":42}}},
+                  {"update_id":301,"message":{"text":"/score девушка с кружкой","reply_to_message":{"message_id":700},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
+                  {"update_id":302,"message":{"text":"/score #2 девушка с кружкой","reply_to_message":{"message_id":700},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
+                  {"update_id":303,"message":{"text":"/score девушка с кружкой","reply_to_message":{"message_id":702},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
+                  {"update_id":304,"message":{"text":"/score https://t.me/c/1234567892/279 девушка с кружкой","chat":{"id":42,"type":"private"},"from":{"id":42}}}
+                ]}
                 """);
             return StubHttp.Json(updates.RootElement.Clone());
         }));
@@ -197,8 +204,9 @@ public class MvpTests
         try { await bot.Run(stop.Token); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Assert.AreEqual(1, calls);
-        Assert.AreEqual("Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
-            "Место по смыслу до фильтра: 2. Итог: ниже порога.\nОбычная выдача: в топ-5 нет.", reply);
+        const string expected = "Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
+            "Место по смыслу до фильтра: 2. Итог: ниже порога.\nОбычная выдача: в топ-5 нет.";
+        CollectionAssert.AreEqual(new[] { expected, BotText.ScoreAlbumUsage, expected, expected, expected }, replies.ToArray());
     }
 
     private sealed class BillingClock : TimeProvider
@@ -441,11 +449,11 @@ public class MvpTests
                         var attachment = parts.Single(part => part.Headers.ContentDisposition!.Name == "photo0");
                         CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"), token),
                             await attachment.ReadAsByteArrayAsync(token));
-                        return StubHttp.Json(new { ok = true, result = Array.Empty<object>() });
+                        return StubHttp.Json(new { ok = true, result = new[] { new { message_id = 501 }, new { message_id = 502 } } });
                     case "copyMessage":
                         var copy = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
                         copies.Add(copy.Number("message_id"));
-                        return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
+                        return StubHttp.Json(new { ok = true, result = new { message_id = 510 + copies.Count } });
                     default:
                         throw new AssertFailedException("Unexpected Telegram endpoint");
                 }
@@ -459,6 +467,11 @@ public class MvpTests
         }
         await VerifyResponse(101, protectedChat: false);
         await VerifyResponse(102, protectedChat: true);
+        Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 501, 1))?.Source);
+        Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 502, 2))?.Source);
+        Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 501, 2))?.Source);
+        Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 511))?.Source);
+        Assert.IsNull(await store.Delivered(43, 501));
     }
 
     [TestMethod]

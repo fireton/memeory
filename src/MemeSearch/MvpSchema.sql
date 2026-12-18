@@ -50,3 +50,13 @@ CREATE TABLE IF NOT EXISTS memeory.api_usage (
     output_tokens bigint NOT NULL,
     estimated_usd numeric NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memeory.delivered_results (
+    owner_id bigint NOT NULL,
+    returned_id integer NOT NULL,
+    chat_id bigint NOT NULL,
+    message_id integer NOT NULL,
+    album_id integer,
+    album_position integer,
+    PRIMARY KEY (owner_id, returned_id),
+    UNIQUE (owner_id, album_id, album_position)
+);
