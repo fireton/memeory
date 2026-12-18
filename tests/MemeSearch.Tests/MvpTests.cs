@@ -93,6 +93,7 @@ public class MvpTests
             Assert.AreEqual(1, (await reopened.Find("достойная смерть", null, [Main])).Length);
             await VerifyQueueStopsOnlyAtBudget(reopened, root);
             await VerifyStatsReply(reopened, root);
+            await VerifyAlbumReply(reopened, root);
         }
         finally
         {
@@ -202,6 +203,74 @@ public class MvpTests
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
 
         Assert.AreEqual("Indexed: 34\n\nРасход сегодня (UTC): 0,4321 $\nОстаток: 1,5679 $ из 2,00 $", reply);
+    }
+
+    private static async Task VerifyAlbumReply(MvpStore store, string root)
+    {
+        var live = new Publication(Main, 23);
+        await store.Enqueue(new(live, "main", "telegram", "live_file", "fingerprint", Pipeline, "",
+            AlbumFileId: "live_file"));
+        var analysis = new Analysis("ещё один мем", "достойная смерть", null, [], [], [], "ru");
+        var job = await store.Claim([Main], Pipeline);
+        Assert.IsNotNull(job);
+        await store.Complete(job, analysis, await new Synthetic().Embed(analysis.Semantic(null)), "test");
+        await store.SetScope(42, "all");
+
+        async Task VerifyResponse(int updateId, bool protectedChat)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var polls = 0;
+            var albums = 0;
+            List<long> copies = [];
+            using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+            {
+                switch (request.RequestUri!.Segments[^1])
+                {
+                    case "getUpdates":
+                        if (polls++ != 0) stop.Cancel();
+                        return StubHttp.Json(new
+                        {
+                            ok = true,
+                            result = new[] { new
+                            {
+                                update_id = updateId,
+                                message = new { text = "достойная смерть", chat = new { id = 42, type = "private" }, from = new { id = 42 } }
+                            } }
+                        });
+                    case "getChat":
+                        return StubHttp.Json(new { ok = true, result = new { has_protected_content = protectedChat } });
+                    case "getChatMember":
+                        return StubHttp.Json(new { ok = true, result = new { status = "administrator" } });
+                    case "sendMediaGroup":
+                        albums++;
+                        var parts = (MultipartFormDataContent)request.Content!;
+                        var media = parts.Single(part => part.Headers.ContentDisposition!.Name == "media");
+                        using (var payload = JsonDocument.Parse(await media.ReadAsStringAsync(token)))
+                        {
+                            Assert.AreEqual("attach://photo0", payload.RootElement[0].String("media"));
+                            Assert.AreEqual("live_file", payload.RootElement[1].String("media"));
+                        }
+                        var attachment = parts.Single(part => part.Headers.ContentDisposition!.Name == "photo0");
+                        CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"), token),
+                            await attachment.ReadAsByteArrayAsync(token));
+                        return StubHttp.Json(new { ok = true, result = Array.Empty<object>() });
+                    case "copyMessage":
+                        var copy = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                        copies.Add(copy.Number("message_id"));
+                        return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
+                    default:
+                        throw new AssertFailedException("Unexpected Telegram endpoint");
+                }
+            }));
+            var bot = new Bot(store, telegram, 42, null, Pipeline, root, false, new() { [Main] = null }, root);
+            try { await bot.Run(stop.Token); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+
+            Assert.AreEqual(protectedChat ? 0 : 1, albums);
+            CollectionAssert.AreEqual(protectedChat ? new long[] { 17, 23 } : Array.Empty<long>(), copies.ToArray());
+        }
+        await VerifyResponse(101, protectedChat: false);
+        await VerifyResponse(102, protectedChat: true);
     }
 
     [TestMethod]

@@ -12,14 +12,18 @@ public sealed class TelegramError(int code, int retryAfter = 0) : Exception
     public int RetryAfter { get; } = retryAfter;
 }
 
+public record AlbumPhoto(string? FileId, byte[]? Bytes = null, string? FileName = null);
+
 public sealed class Telegram : IDisposable
 {
     private readonly HttpClient http;
     private readonly string botPath;
+    private readonly long botId;
 
     public Telegram(string token, HttpMessageHandler? handler = null)
     {
-        if (!Regex.IsMatch(token, @"\A[0-9]+:[A-Za-z0-9_-]+\z"))
+        if (!Regex.IsMatch(token, @"\A[0-9]+:[A-Za-z0-9_-]+\z") ||
+            !long.TryParse(token.AsSpan(0, token.IndexOf(':')), out botId))
             throw new ArgumentException("Invalid Telegram token");
         botPath = "bot" + token;
         http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
@@ -32,7 +36,9 @@ public sealed class Telegram : IDisposable
     {
         // A bot token contains ':'. Put it in a rooted path so it cannot become a URI scheme.
         var endpoint = new Uri(http.BaseAddress!, $"/{botPath}/{method}");
-        using var response = await http.PostAsJsonAsync(endpoint, body, stop);
+        using var response = body is HttpContent content
+            ? await http.PostAsync(endpoint, content, stop)
+            : await http.PostAsJsonAsync(endpoint, body, stop);
         if (response.StatusCode >= HttpStatusCode.InternalServerError)
             throw new TelegramError((int)response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>(stop);
@@ -46,6 +52,14 @@ public sealed class Telegram : IDisposable
 
     public Task<JsonElement> Chat(long channel, CancellationToken stop) => Call("getChat", new { chat_id = channel }, stop);
 
+    public async Task<bool> CanSendAlbum(long channel, CancellationToken stop)
+    {
+        var chat = await Chat(channel, stop);
+        if (chat.Field("has_protected_content").ValueKind == JsonValueKind.True) return false;
+        var member = await Call("getChatMember", new { chat_id = channel, user_id = botId }, stop);
+        return member.String("status") is "administrator" or "creator" or "member";
+    }
+
     public Task<JsonElement> Send(long chat, string text, CancellationToken stop) => Call("sendMessage",
         new { chat_id = chat, text, link_preview_options = new { is_disabled = true } }, stop);
 
@@ -54,6 +68,27 @@ public sealed class Telegram : IDisposable
         {
             chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption = ""
         }, stop);
+
+    public async Task SendAlbum(long owner, IReadOnlyList<AlbumPhoto> photos, CancellationToken stop)
+    {
+        using var request = new MultipartFormDataContent();
+        var items = new List<object>();
+        for (int i = 0; i < photos.Count; i++)
+        {
+            var photo = photos[i];
+            var media = photo.FileId;
+            if (media is null)
+            {
+                var field = $"photo{i}";
+                request.Add(new ByteArrayContent(photo.Bytes!), field, photo.FileName!);
+                media = $"attach://{field}";
+            }
+            items.Add(new { type = "photo", media });
+        }
+        request.Add(new StringContent(owner.ToString(CultureInfo.InvariantCulture)), "chat_id");
+        request.Add(new StringContent(JsonSerializer.Serialize(items)), "media");
+        await Call("sendMediaGroup", request, stop);
+    }
 
     public async Task<byte[]> Download(string fileId, CancellationToken stop)
     {
@@ -92,7 +127,9 @@ public sealed class Telegram : IDisposable
         var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes((media.String("file_unique_id") ?? locator) + "\n" + caption)));
         return new(new(channel, (int)number), scope, "telegram", locator, fingerprint, pipeline,
-            caption, origin.Length == 0 ? null : origin, message.UnixDate("date"));
+            caption, origin.Length == 0 ? null : origin, message.UnixDate("date"),
+            photos.ValueKind == JsonValueKind.Array &&
+            message.Field("has_protected_content").ValueKind != JsonValueKind.True ? locator : null);
     }
 
     public static bool FromOwner(JsonElement msg, long owner) =>

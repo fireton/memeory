@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS memeory.memes (
     PRIMARY KEY (chat_id,message_id),
     FOREIGN KEY (chat_id,message_id) REFERENCES memeory.index_jobs(chat_id,message_id)
 );
+ALTER TABLE memeory.index_jobs ADD COLUMN IF NOT EXISTS album_file_id text;
 CREATE TABLE IF NOT EXISTS memeory.telegram_state (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     next_offset bigint NOT NULL

@@ -1,11 +1,12 @@
 using System.Net;
 using System.Text.Json;
 using Npgsql;
+using SixLabors.ImageSharp;
 
 namespace MemeSearch;
 
 public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? api,
-    string pipeline, string staging, bool indexing, Dictionary<long, string?> channels)
+    string pipeline, string staging, bool indexing, Dictionary<long, string?> channels, string? exportRoot = null)
 {
     private readonly QueryCache cache = new(TimeProvider.System);
     private readonly long[] allowed = channels.Keys.ToArray();
@@ -121,6 +122,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             await Reply(BotText.NoResults);
             return;
         }
+        if (hits.Length > 1 && await TryAlbum(hits, stop)) return;
         foreach (var hit in hits)
         {
             try { await telegram.Copy(owner, hit.Id, stop); }
@@ -130,6 +132,31 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 var description = hit.Description[..Math.Min(hit.Description.Length, 500)];
                 await Reply($"{description}\n{link}");
             }
+        }
+    }
+
+    private async Task<bool> TryAlbum(SearchHit[] hits, CancellationToken stop)
+    {
+        if (hits.Any(hit => hit.AlbumFileId is null && hit.ExportFingerprint is null)) return false;
+        try
+        {
+            foreach (var channel in hits.Select(hit => hit.Id.Chat).Distinct())
+                if (!await telegram.CanSendAlbum(channel, stop)) return false;
+            var archived = await ExportImport.FindAlbumPhotos(exportRoot ?? MvpOptions.ExportRoot, hits, stop);
+            List<AlbumPhoto> photos = [];
+            foreach (var hit in hits)
+            {
+                if (hit.AlbumFileId is { } id) photos.Add(new(id));
+                else if (archived.TryGetValue(hit.Id, out var photo)) photos.Add(photo);
+                else return false;
+            }
+            await telegram.SendAlbum(owner, photos, stop);
+            return true;
+        }
+        catch (Exception e) when (e is TelegramError { Code: 400 or 403 } or IOException or InvalidDataException
+            or JsonException or UnauthorizedAccessException or UnknownImageFormatException or InvalidImageContentException)
+        {
+            return false;
         }
     }
 

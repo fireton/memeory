@@ -84,22 +84,27 @@ public static class ExportImport
 {
     public static string FindArchive(string root)
     {
+        var matches = ListArchives(root).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => throw new InvalidDataException("No result.json found in the export folder. Export the channel as JSON first."),
+            1 => matches[0],
+            _ => throw new InvalidDataException("Multiple result.json files found. Keep one archive or use import --export FILE --channel-id ID --scope main|buffer.")
+        };
+    }
+
+    private static IEnumerable<string> ListArchives(string root)
+    {
         var directory = new DirectoryInfo(root);
         if (!directory.Exists || directory.LinkTarget is not null)
             throw new InvalidDataException("Export folder is missing or is a symbolic link.");
 
-        var matches = directory.EnumerateFiles("result.json", new EnumerationOptions
+        return directory.EnumerateFiles("result.json", new EnumerationOptions
         {
             RecurseSubdirectories = true,
             AttributesToSkip = FileAttributes.ReparsePoint,
             MatchCasing = MatchCasing.CaseSensitive
-        }).Take(2).ToArray();
-        return matches.Length switch
-        {
-            0 => throw new InvalidDataException("No result.json found in the export folder. Export the channel as JSON first."),
-            1 => matches[0].FullName,
-            _ => throw new InvalidDataException("Multiple result.json files found. Keep one archive or use import --export FILE --channel-id ID --scope main|buffer.")
-        };
+        }).Select(file => file.FullName);
     }
 
     public static string RestrictedPath(string root, string file)
@@ -119,6 +124,56 @@ public static class ExportImport
         return current;
     }
 
+    private static bool IsArchiveFor(JsonElement chat, long channel)
+    {
+        var id = chat.Number("id");
+        return chat.String("type") is "public_channel" or "private_channel" &&
+            (id == channel || id == Publication.ChannelNumber(channel)) &&
+            chat.Field("messages").ValueKind == JsonValueKind.Array;
+    }
+
+    private static string? PhotoPath(JsonElement msg) => msg.String("photo") ??
+        (msg.String("mime_type") is "image/jpeg" or "image/png" or "image/webp" ? msg.String("file") : null);
+
+    public static async Task<Dictionary<Publication, AlbumPhoto>> FindAlbumPhotos(
+        string root, IEnumerable<SearchHit> hits, CancellationToken stop)
+    {
+        var needed = hits.Where(hit => hit.ExportFingerprint is not null).ToDictionary(hit => hit.Id);
+        Dictionary<Publication, AlbumPhoto> photos = [];
+        if (needed.Count == 0 || !Directory.Exists(root)) return photos;
+
+        foreach (var archive in ListArchives(root))
+        {
+            using var doc = JsonDocument.Parse(await File.ReadAllBytesAsync(archive, stop));
+            var chat = doc.RootElement;
+            var channels = needed.Keys.Select(id => id.Chat).Distinct().Where(id => IsArchiveFor(chat, id)).ToArray();
+            if (channels.Length == 0) continue;
+            foreach (var msg in chat.Field("messages").EnumerateArray())
+            {
+                var number = msg.Number("id");
+                if (msg.String("type") != "message" || number is <= 0 or > int.MaxValue ||
+                    msg.Field("has_protected_content").ValueKind == JsonValueKind.True || PhotoPath(msg) is not { } relative)
+                    continue;
+                foreach (var channel in channels)
+                {
+                    var id = new Publication(channel, (int)number);
+                    if (!needed.TryGetValue(id, out var hit)) continue;
+                    var file = RestrictedPath(Path.GetDirectoryName(archive)!, relative);
+                    if (!File.Exists(file)) continue;
+                    var bytes = await Media.ReadFile(file);
+                    var hash = Convert.ToHexString(SHA256.HashData(bytes));
+                    if (!hit.ExportFingerprint!.StartsWith(hash + ":", StringComparison.Ordinal)) continue;
+                    Media.Validate(bytes);
+                    var extension = Image.DetectFormat(bytes)!.FileExtensions.First();
+                    photos[id] = new(null, bytes, $"meme.{extension}");
+                    needed.Remove(id);
+                }
+                if (needed.Count == 0) return photos;
+            }
+        }
+        return photos;
+    }
+
     public static async Task<ImportCounts> Run(string export, long channel, string scope, string staging,
         string pipeline, MvpStore? store, bool dry)
     {
@@ -126,16 +181,12 @@ public static class ExportImport
         var path = Path.GetFullPath(export);
         using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
         var chat = json.RootElement;
-        var id = chat.Number("id");
-        if (chat.String("type") is not ("public_channel" or "private_channel") ||
-            (id != channel && id != Publication.ChannelNumber(channel)) ||
-            chat.Field("messages").ValueKind != JsonValueKind.Array)
+        if (!IsArchiveFor(chat, channel))
             throw new InvalidDataException("Expected the selected channel's single-chat JSON export");
         int eligible = 0, missing = 0, skipped = 0, known = 0, queued = 0;
         foreach (var msg in chat.Field("messages").EnumerateArray())
         {
-            var file = msg.String("photo") ??
-                (msg.String("mime_type") is "image/jpeg" or "image/png" or "image/webp" ? msg.String("file") : null);
+            var file = PhotoPath(msg);
             var number = msg.Number("id");
             if (msg.String("type") != "message" || number is <= 0 or > int.MaxValue || file is null)
             {

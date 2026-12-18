@@ -4,9 +4,9 @@ using Npgsql;
 namespace MemeSearch;
 
 public record SourcePost(Publication Id, string Scope, string Source, string Locator, string Fingerprint,
-    string Pipeline, string Caption, string? Origin = null, DateTimeOffset? Published = null);
+    string Pipeline, string Caption, string? Origin = null, DateTimeOffset? Published = null, string? AlbumFileId = null);
 public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
-public record SearchHit(Publication Id, string Description);
+public record SearchHit(Publication Id, string Description, string? AlbumFileId = null, string? ExportFingerprint = null);
 
 public sealed class MvpStore(string connection) : IAsyncDisposable
 {
@@ -42,7 +42,11 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
     }
 
     public async Task Check() =>
-        await Scalar("SELECT count(*) FROM memeory.memes WHERE false");
+        await Scalar("""
+            SELECT count(j.album_file_id)
+            FROM memeory.index_jobs j JOIN memeory.memes m USING (chat_id,message_id)
+            WHERE false
+            """);
 
     public async Task<long> Offset() => Convert.ToInt64(await Scalar(
         "SELECT next_offset FROM memeory.telegram_state WHERE singleton"));
@@ -72,18 +76,19 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         {
             await using var job = Query(tx, """
                 INSERT INTO memeory.index_jobs AS j
-                    (chat_id,message_id,scope,source,locator,fingerprint,pipeline,caption,origin,published_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                    (chat_id,message_id,scope,source,locator,fingerprint,pipeline,caption,origin,published_at,album_file_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                 ON CONFLICT (chat_id,message_id) DO UPDATE SET
                     scope=excluded.scope, source=excluded.source, locator=excluded.locator,
                     fingerprint=excluded.fingerprint, pipeline=excluded.pipeline, caption=excluded.caption,
-                    origin=excluded.origin, published_at=excluded.published_at, status='Pending',
+                    origin=excluded.origin, published_at=excluded.published_at, album_file_id=excluded.album_file_id, status='Pending',
                     revision=j.revision+1, attempts=0, next_attempt=now(), lease_id=NULL, lease_until=NULL,last_error=NULL
                 WHERE j.status <> 'Removed'
                   AND NOT (j.source='telegram' AND excluded.source='export')
-                  AND (j.fingerprint,j.pipeline) IS DISTINCT FROM (excluded.fingerprint,excluded.pipeline)
+                  AND (j.fingerprint,j.pipeline,j.album_file_id) IS DISTINCT FROM
+                    (excluded.fingerprint,excluded.pipeline,excluded.album_file_id)
                 """, p.Id.Chat, p.Id.Message, p.Scope, p.Source, p.Locator, p.Fingerprint,
-                p.Pipeline, p.Caption, p.Origin, p.Published);
+                p.Pipeline, p.Caption, p.Origin, p.Published, p.AlbumFileId);
             changed = await job.ExecuteNonQueryAsync() != 0;
         }
 
@@ -218,7 +223,10 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
 
     public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed, int limit = 5)
     {
-        const string columns = "m.chat_id,m.message_id,m.analysis->>'Description'";
+        const string columns = """
+            m.chat_id,m.message_id,m.analysis->>'Description',j.album_file_id,
+            CASE WHEN j.source='export' THEN j.fingerprint END
+            """;
         const string source = """
             FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
             WHERE m.chat_id=ANY($1) AND j.status='Indexed'
@@ -238,9 +246,10 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             {
                 var id = new Publication(rows.GetInt64(0), rows.GetInt32(1));
                 var key = $"{id.Chat}/{id.Message}";
-                hits[key] = new(id, rows.GetString(2));
+                hits[key] = new(id, rows.GetString(2), rows.IsDBNull(3) ? null : rows.GetString(3),
+                    rows.IsDBNull(4) ? null : rows.GetString(4));
                 ids.Add(key);
-                if (hasExact && rows.GetBoolean(3)) exact.Add(key);
+                if (hasExact && rows.GetBoolean(5)) exact.Add(key);
             }
             return (ids.ToArray(),exact.ToArray());
         }
