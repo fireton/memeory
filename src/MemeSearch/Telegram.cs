@@ -83,7 +83,7 @@ public sealed class Telegram : IDisposable
                 request.Add(new ByteArrayContent(photo.Bytes!), field, photo.FileName!);
                 media = $"attach://{field}";
             }
-            items.Add(new { type = "photo", media, caption = FormattableString.Invariant($"#{i + 1}") });
+            items.Add(new { type = "photo", media });
         }
         request.Add(new StringContent(owner.ToString(CultureInfo.InvariantCulture)), "chat_id");
         request.Add(new StringContent(JsonSerializer.Serialize(items)), "media");
@@ -156,8 +156,9 @@ public static class BotText
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
     public const string ScoreUsage = "Ответь на картинку командой /score запрос или пришли /score <ссылка на пост> запрос.";
     public const string ScoreUnknownReply = "Эта картинка не связана с выдачей бота. Пришли /score <ссылка на исходный пост> запрос.";
-    public const string ScoreAlbumUsage = "Для альбома укажи номер картинки в порядке выдачи. Например: /score #3 девушка с кружкой.";
+    public const string ScoreAlbumUsage = "Укажи номер из списка. Например: /score #3 девушка с кружкой.";
     public const string ScoreAlbumMissing = "В этом альбоме нет картинки с таким номером.";
+    public const string ScoreLatestAlbumMissing = "В последнем альбоме нет такого номера. Сначала получи альбом через поиск.";
     public const string ScoreOutsideScope = "Этот пост вне текущей области поиска. Сначала выбери канал через /scope.";
     public const string ScoreUnavailable = "Не удалось получить эмбеддинг запроса для расчёта сходства.";
     public const string ScoreAmbiguous = "Такой ID есть в обоих каналах. Сначала выбери канал через /scope.";
@@ -187,16 +188,34 @@ public static class BotText
             ? "На балансе OpenAI закончились деньги."
             : "OpenAI отклонил запрос из-за баланса или квоты аккаунта.";
 
-    public static string Score(SemanticPosition position, double threshold, int place)
+    public static string AlbumLegend(IReadOnlyList<SearchHit> hits)
+    {
+        static string Short(string description)
+        {
+            var text = Regex.Replace(description, @"\s+", " ").Trim();
+            if (text.Length <= 72) return text;
+            var end = text.LastIndexOf(' ', 72);
+            return text[..(end > 48 ? end : 72)] + "…";
+        }
+
+        return string.Join('\n', hits.Select((hit, i) => $"#{i + 1}  {Short(hit.Description)}"));
+    }
+
+    public static string Score(SemanticPosition position, double threshold, LexicalEvidence? words, int place)
     {
         static string Format(double value) => value.ToString("0.0000", CultureInfo.GetCultureInfo("ru-RU"));
         var status = position.Distance > 1 - threshold ? "ниже порога"
             : position.Rank > MvpStore.SemanticCandidateLimit ? "за пределами семантического топ-20"
             : "прошёл семантический отбор";
         var result = place == 0 ? "в топ-5 нет" : $"{place}-е место";
+        var lexical = words is null ? "" :
+            $"По словам: {words.Matched.Length}/{words.Total}, нужно {words.Minimum}" +
+            (words.Exact ? ", точная надпись" : words.Matched.Length >= words.Minimum ? ", прошёл порог" : ", ниже порога") +
+            (words.Matched.Length > 0 ? $" ({string.Join(", ", words.Matched)})" : "") + ".\n";
         return $"Мем {position.Id.Message}\n" +
             $"Косинусное сходство: {Format(1 - position.Distance)}. Порог: {Format(threshold)}.\n" +
             $"Место по смыслу до фильтра: {position.Rank}. Итог: {status}.\n" +
+            lexical +
             $"Обычная выдача: {result}.";
     }
 }

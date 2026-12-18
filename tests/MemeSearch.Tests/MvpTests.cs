@@ -194,7 +194,8 @@ public class MvpTests
                   {"update_id":301,"message":{"text":"/score девушка с кружкой","reply_to_message":{"message_id":700},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
                   {"update_id":302,"message":{"text":"/score #2 девушка с кружкой","reply_to_message":{"message_id":700},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
                   {"update_id":303,"message":{"text":"/score девушка с кружкой","reply_to_message":{"message_id":702},"chat":{"id":42,"type":"private"},"from":{"id":42}}},
-                  {"update_id":304,"message":{"text":"/score https://t.me/c/1234567892/279 девушка с кружкой","chat":{"id":42,"type":"private"},"from":{"id":42}}}
+                  {"update_id":304,"message":{"text":"/score https://t.me/c/1234567892/279 девушка с кружкой","chat":{"id":42,"type":"private"},"from":{"id":42}}},
+                  {"update_id":305,"message":{"text":"/score #2 девушка с кружкой","chat":{"id":42,"type":"private"},"from":{"id":42}}}
                 ]}
                 """);
             return StubHttp.Json(updates.RootElement.Clone());
@@ -205,8 +206,9 @@ public class MvpTests
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Assert.AreEqual(1, calls);
         const string expected = "Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
-            "Место по смыслу до фильтра: 2. Итог: ниже порога.\nОбычная выдача: в топ-5 нет.";
-        CollectionAssert.AreEqual(new[] { expected, BotText.ScoreAlbumUsage, expected, expected, expected }, replies.ToArray());
+            "Место по смыслу до фильтра: 2. Итог: ниже порога.\n" +
+            "По словам: 1/2, нужно 2, ниже порога (кружкой).\nОбычная выдача: в топ-5 нет.";
+        CollectionAssert.AreEqual(new[] { expected, BotText.ScoreAlbumUsage, expected, expected, expected, expected }, replies.ToArray());
     }
 
     private sealed class BillingClock : TimeProvider
@@ -445,13 +447,17 @@ public class MvpTests
                         {
                             Assert.AreEqual("attach://photo0", payload.RootElement[0].String("media"));
                             Assert.AreEqual("live_file", payload.RootElement[1].String("media"));
-                            Assert.AreEqual("#1", payload.RootElement[0].String("caption"));
-                            Assert.AreEqual("#2", payload.RootElement[1].String("caption"));
+                            Assert.IsFalse(payload.RootElement[0].TryGetProperty("caption", out _));
+                            Assert.IsFalse(payload.RootElement[1].TryGetProperty("caption", out _));
                         }
                         var attachment = parts.Single(part => part.Headers.ContentDisposition!.Name == "photo0");
                         CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"), token),
                             await attachment.ReadAsByteArrayAsync(token));
                         return StubHttp.Json(new { ok = true, result = new[] { new { message_id = 501 }, new { message_id = 502 } } });
+                    case "sendMessage":
+                        var legend = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                        Assert.AreEqual("#1  коты\n#2  ещё один мем", legend.String("text"));
+                        return StubHttp.Json(new { ok = true, result = new { message_id = 503 } });
                     case "copyMessage":
                         var copy = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
                         copies.Add(copy.Number("message_id"));
@@ -472,6 +478,7 @@ public class MvpTests
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 501, 1))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 502, 2))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 501, 2))?.Source);
+        Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 503, 2))?.Source);
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 511))?.Source);
         Assert.IsNull(await store.Delivered(43, 501));
     }

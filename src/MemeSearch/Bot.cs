@@ -158,6 +158,12 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
 
     private async Task<string> Score(string argument, long replyTo)
     {
+        static bool TryAlbumNumber(string text, out int number)
+        {
+            number = 0;
+            return text.StartsWith('#') && int.TryParse(text.AsSpan(1), out number) && number is >= 1 and <= 10;
+        }
+
         var parts = argument.Split(' ', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var query = argument;
         Publication? source = null;
@@ -168,8 +174,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             if (result is null) return BotText.ScoreUnknownReply;
             if (result.AlbumId is not null)
             {
-                if (parts.Length != 2 || !parts[0].StartsWith('#') ||
-                    !int.TryParse(parts[0].AsSpan(1), out var index) || index is < 1 or > 10)
+                if (parts.Length != 2 || !TryAlbumNumber(parts[0], out var index))
                     return BotText.ScoreAlbumUsage;
                 result = await store.Delivered(owner, (int)replyTo, index);
                 if (result is null) return BotText.ScoreAlbumMissing;
@@ -182,7 +187,14 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         {
             if (parts.Length != 2) return BotText.ScoreUsage;
             query = parts[1];
-            if (Publication.TryParse(parts[0], channels, out var linked))
+            if (parts[0].StartsWith('#'))
+            {
+                if (!TryAlbumNumber(parts[0], out var index)) return BotText.ScoreAlbumUsage;
+                source = await store.LatestAlbumSource(owner, index);
+                if (source is null) return BotText.ScoreLatestAlbumMissing;
+                messageId = source.Value.Message;
+            }
+            else if (Publication.TryParse(parts[0], channels, out var linked))
             {
                 source = linked;
                 messageId = linked.Message;
@@ -207,12 +219,15 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         var position = positions[0];
         var results = await store.Find(normalized, filter, () => Task.FromResult<float[]?>(embedding), thresholds: thresholds);
         var place = Array.FindIndex(results, hit => hit.Id == position.Id) + 1;
-        return BotText.Score(position, (thresholds ?? new SearchThresholds()).CosineSimilarity, place);
+        var limits = thresholds ?? new SearchThresholds();
+        var words = await store.ExplainWords(normalized, position.Id, limits);
+        return BotText.Score(position, limits.CosineSimilarity, words, place);
     }
 
     private async Task<bool> TryAlbum(SearchHit[] hits, CancellationToken stop)
     {
         if (hits.Any(hit => hit.AlbumFileId is null && hit.ExportFingerprint is null)) return false;
+        long[] ids;
         try
         {
             foreach (var channel in hits.Select(hit => hit.Id.Chat).Distinct())
@@ -226,20 +241,36 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 else return false;
             }
             var sent = await telegram.SendAlbum(owner, photos, stop);
-            var ids = sent.EnumerateArray().Select(msg => msg.Number("message_id")).ToArray();
-            if (ids.Length == hits.Length && ids.All(id => id is > 0 and <= int.MaxValue)
-                && ids.Distinct().Count() == ids.Length)
-            {
-                var albumId = (int)ids[0];
-                var delivered = ids.Select((id, i) => new DeliveredResult((int)id, hits[i].Id, albumId, i + 1)).ToArray();
-                await store.SaveDelivered(owner, delivered);
-            }
-            return true;
+            ids = sent.EnumerateArray().Select(msg => msg.Number("message_id")).ToArray();
         }
         catch (Exception e) when (e is TelegramError { Code: 400 or 403 } or IOException or InvalidDataException
             or JsonException or UnauthorizedAccessException or MagickException)
         {
             return false;
+        }
+        await SendAlbumNumbers(hits, ids, stop);
+        return true;
+    }
+
+    private async Task SendAlbumNumbers(SearchHit[] hits, long[] ids, CancellationToken stop)
+    {
+        var linked = ids.Length == hits.Length && ids.All(id => id is > 0 and <= int.MaxValue)
+            && ids.Distinct().Count() == ids.Length;
+        var albumId = linked ? (int?)ids[0] : null;
+        if (linked)
+            await store.SaveDelivered(owner, ids.Select((id, i) =>
+                new DeliveredResult((int)id, hits[i].Id, albumId, i + 1)).ToArray());
+
+        try
+        {
+            var legend = await telegram.Send(owner, BotText.AlbumLegend(hits), stop);
+            var messageId = legend.Number("message_id");
+            if (linked && messageId is > 0 and <= int.MaxValue)
+                await store.SaveDelivered(owner, [new((int)messageId, hits[0].Id, albumId)]);
+        }
+        catch (TelegramError e) when (e.Code is 400 or 403 or 429)
+        {
+            Console.Error.WriteLine($"Could not send album numbers: {e.Code}");
         }
     }
 

@@ -8,12 +8,44 @@ public record SourcePost(Publication Id, string Scope, string Source, string Loc
 public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
 public record SearchHit(Publication Id, string Description, string? AlbumFileId = null, string? ExportFingerprint = null);
 public record SemanticPosition(Publication Id, double Distance, long Rank);
+public record LexicalEvidence(string[] Matched, int Total, int Minimum, bool Exact);
 public record DeliveredResult(int ReturnedId, Publication Source, int? AlbumId = null, int? AlbumPosition = null);
 
 public sealed class MvpStore(string connection) : IAsyncDisposable
 {
     public const int SemanticCandidateLimit = 20;
+    private const string SearchColumns = """
+        m.chat_id,m.message_id,m.analysis->>'Description' AS description,j.album_file_id,
+        CASE WHEN j.source='export' THEN j.fingerprint END AS export_fingerprint
+        """;
+    private const string SearchSource = """
+        FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
+        WHERE m.chat_id=ANY($1) AND j.status='Indexed'
+        """;
+    private const string WordEvidence = $"""
+        WITH terms AS MATERIALIZED (
+            SELECT word, plainto_tsquery('pg_catalog.russian', word) AS query
+            FROM unnest($3::text[]) AS word
+        ), documents AS MATERIALIZED (
+            SELECT {SearchColumns},
+                strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
+                string_to_array(visible || ' ' || keywords || ' ' || m.caption, ' ') AS raw_words,
+                to_tsvector('pg_catalog.russian',
+                    concat_ws(' ', visible, keywords, m.caption,
+                        replace(lower(m.analysis->>'Description'), 'ё', 'е'))) AS lexemes
+            {SearchSource}
+        ), ranked AS (
+            SELECT chat_id,message_id,description,album_file_id,export_fingerprint,exact,
+                ARRAY(SELECT word FROM terms
+                      WHERE word=ANY(documents.raw_words) OR documents.lexemes @@ terms.query
+                      ORDER BY word) AS matched
+            FROM documents
+        )
+        """;
     private readonly NpgsqlDataSource db = NpgsqlDataSource.Create(connection);
+
+    private static int MinimumMatches(int count, SearchThresholds thresholds) =>
+        Math.Max(1, (int)Math.Ceiling(count * thresholds.LexicalCoverage));
 
     private static NpgsqlCommand Command(NpgsqlCommand cmd, object?[] values)
     {
@@ -255,6 +287,19 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             row.IsDBNull(3) ? null : row.GetInt32(3), row.IsDBNull(4) ? null : row.GetInt32(4));
     }
 
+    public async Task<Publication?> LatestAlbumSource(long owner, int position)
+    {
+        await using var cmd = Query("""
+            SELECT chat_id,message_id
+            FROM memeory.delivered_results
+            WHERE owner_id=$1 AND album_position=$2 AND album_id=(
+                SELECT max(album_id) FROM memeory.delivered_results WHERE owner_id=$1
+            )
+            """, owner, position);
+        await using var row = await cmd.ExecuteReaderAsync();
+        return await row.ReadAsync() ? new Publication(row.GetInt64(0), row.GetInt32(1)) : null;
+    }
+
     public async Task<SemanticPosition[]> SemanticPositions(int messageId, float[] embedding, long[] channels)
     {
         await using var cmd = Query("""
@@ -275,20 +320,25 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         return positions.ToArray();
     }
 
+    public async Task<LexicalEvidence?> ExplainWords(string normalized, Publication id, SearchThresholds thresholds)
+    {
+        var terms = Search.LexicalTerms(normalized);
+        await using var cmd = Query($"""
+            {WordEvidence}
+            SELECT matched,exact FROM ranked WHERE message_id=$4
+            """, new[] { id.Chat }, normalized, terms, id.Message);
+        await using var row = await cmd.ExecuteReaderAsync();
+        return await row.ReadAsync()
+            ? new(row.GetFieldValue<string[]>(0), terms.Length, MinimumMatches(terms.Length, thresholds), row.GetBoolean(1))
+            : null;
+    }
+
     public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed,
         int limit = 5, bool wide = false, SearchThresholds? thresholds = null)
     {
         thresholds ??= new();
         var terms = Search.LexicalTerms(normalized);
-        var minimumMatches = wide ? 1 : Math.Max(1, (int)Math.Ceiling(terms.Length * thresholds.LexicalCoverage));
-        const string columns = """
-            m.chat_id,m.message_id,m.analysis->>'Description' AS description,j.album_file_id,
-            CASE WHEN j.source='export' THEN j.fingerprint END AS export_fingerprint
-            """;
-        const string source = """
-            FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
-            WHERE m.chat_id=ANY($1) AND j.status='Indexed'
-            """;
+        var minimumMatches = wide ? 1 : MinimumMatches(terms.Length, thresholds);
         Dictionary<string, SearchHit> hits = [];
         async Task<(string[] IDs, string[] Exact)> Read(NpgsqlCommand cmd, bool hasExact)
         {
@@ -308,32 +358,17 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         }
 
         var words = await Read(Query($"""
-            WITH terms AS MATERIALIZED (
-                SELECT word, plainto_tsquery('pg_catalog.russian', word) AS query
-                FROM unnest($3::text[]) AS word
-            ), documents AS MATERIALIZED (
-                SELECT {columns},
-                    strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
-                    string_to_array(visible || ' ' || keywords || ' ' || m.caption, ' ') AS raw_words,
-                    to_tsvector('pg_catalog.russian',
-                        concat_ws(' ', visible, keywords, m.caption,
-                            replace(lower(m.analysis->>'Description'), 'ё', 'е'))) AS lexemes
-                {source}
-            ), ranked AS (
-                SELECT chat_id,message_id,description,album_file_id,export_fingerprint,exact,
-                    (SELECT count(*) FROM terms
-                     WHERE word=ANY(documents.raw_words) OR documents.lexemes @@ terms.query) AS score
-                FROM documents
-            )
-            SELECT * FROM ranked
-            WHERE exact OR score >= $4 ORDER BY exact DESC,score DESC,chat_id,message_id
+            {WordEvidence}
+            SELECT chat_id,message_id,description,album_file_id,export_fingerprint,exact
+            FROM ranked WHERE exact OR cardinality(matched) >= $4
+            ORDER BY exact DESC,cardinality(matched) DESC,chat_id,message_id
             """, channels, normalized, terms, minimumMatches), true);
         if (!wide && normalized.Contains(' ') && words.Exact.Length > 0)
             return words.Exact.Take(limit).Select(id => hits[id]).ToArray();
 
         var embedding = await embed();
         string[] semantic = embedding is null ? [] : (await Read(Query($"""
-            SELECT {columns} {source}
+            SELECT {SearchColumns} {SearchSource}
             AND (embedding <=> $2::real[]::vector) <= $3
             ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT $4
             """, channels, embedding, wide ? 2d : 1d - thresholds.CosineSimilarity, SemanticCandidateLimit), false)).IDs;
