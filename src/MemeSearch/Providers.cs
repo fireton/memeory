@@ -28,9 +28,19 @@ public class Synthetic : IEmbeddingProvider
 
 public class BudgetExceeded : Exception;
 
+public enum OpenAiBillingIssue { BalanceExhausted, InsufficientQuota }
+
+public sealed class OpenAiBillingUnavailable(OpenAiBillingIssue issue) : Exception
+{
+    public OpenAiBillingIssue Issue { get; } = issue;
+}
+
 public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
 {
+    public const int BillingRetrySeconds = 60;
     private readonly HttpClient http;
+    private readonly TimeProvider clock;
+    private DateTimeOffset billingRetryAt;
     public string Model => "text-embedding-3-small";
     public string VisionModel { get; }
     public decimal Cost { get; private set; }
@@ -38,6 +48,8 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
     public int OutputTokens { get; private set; }
     private readonly decimal inputRate, outputRate;
     public decimal DailyLimit { get; }
+    public OpenAiBillingIssue? BillingIssue { get; private set; }
+    public bool CanRetryBilling => BillingIssue is null || clock.GetUtcNow() >= billingRetryAt;
     public Func<Task<decimal>>? ReadDailySpend { get; set; }
     public Func<int, int, decimal, Task>? SaveUsage { get; set; }
 
@@ -55,12 +67,14 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
             MvpOptions.DailyBudget ?? throw new InvalidOperationException("Indexing__MaxEstimatedCostUsd"));
     }
 
-    public OpenAi(HttpMessageHandler handler, string vision, string key, decimal input, decimal output, decimal budget)
+    public OpenAi(HttpMessageHandler handler, string vision, string key, decimal input, decimal output, decimal budget,
+        TimeProvider? clock = null)
     {
         VisionModel = vision;
         http = new(handler) { BaseAddress = new("https://api.openai.com/v1/"), Timeout = TimeSpan.FromSeconds(45) };
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
         (inputRate, outputRate, DailyLimit) = (input, output, budget);
+        this.clock = clock ?? TimeProvider.System;
         if (Math.Min(inputRate, outputRate) <= 0 || DailyLimit <= 0) throw new ArgumentException();
     }
 
@@ -70,8 +84,17 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
     private async Task<JsonElement> Post(string path, object body)
     {
         if (!await HasBudget()) throw new BudgetExceeded();
+        if (BillingIssue is { } paused && !CanRetryBilling) throw new OpenAiBillingUnavailable(paused);
+
         using var response = await http.PostAsJsonAsync(path, body);
+        if ((int)response.StatusCode is >= 400 and < 500 && await ReadBillingIssue(response) is { } issue)
+        {
+            BillingIssue = issue;
+            billingRetryAt = clock.GetUtcNow().AddSeconds(BillingRetrySeconds);
+            throw new OpenAiBillingUnavailable(issue);
+        }
         response.EnsureSuccessStatusCode();
+        BillingIssue = null;
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
         var usage = result.GetProperty("usage");
         var vision = path == "responses";
@@ -83,6 +106,27 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
         Cost += cost;
         if (SaveUsage is not null) await SaveUsage(input, output, cost);
         return result;
+    }
+
+    private static async Task<OpenAiBillingIssue?> ReadBillingIssue(HttpResponseMessage response)
+    {
+        try
+        {
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var error = json.Field("error");
+            var code = error.String("code");
+            var type = error.String("type");
+            if (code == "credit_balance_exhausted" || type == "credit_balance_exhausted")
+                return OpenAiBillingIssue.BalanceExhausted;
+            if (code is "insufficient_quota" or "billing_hard_limit_reached" ||
+                type is "insufficient_quota" or "billing_hard_limit_reached")
+                return OpenAiBillingIssue.InsufficientQuota;
+            return null;
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     public async Task<float[]> Embed(string input)

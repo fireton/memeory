@@ -82,7 +82,10 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 var stats = await store.Stats(allowed);
                 var spend = await store.Spend();
                 var budget = BotText.DailyBudget(spend, api?.DailyLimit ?? MvpOptions.DailyBudget);
-                await Reply($"{(stats.Length == 0 ? BotText.EmptyQueue : stats)}\n\n{budget}");
+                var paused = api?.BillingIssue is { } issue
+                    ? $"\n\n{(indexing ? BotText.IndexingPaused : "")}{BotText.OpenAiBilling(issue)}"
+                    : "";
+                await Reply($"{(stats.Length == 0 ? BotText.EmptyQueue : stats)}\n\n{budget}{paused}");
                 return;
             case "/scope":
                 if (argument is not ("main" or "buffer" or "all") || argument == "buffer" && allowed.Length < 2)
@@ -119,7 +122,10 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             lexicalFallback = embedding is null;
             return embedding;
         }, limit: wide ? 10 : 5, wide: wide, thresholds: thresholds);
-        if (lexicalFallback) await Reply(BotText.Lexical);
+        if (api?.BillingIssue is { } billingIssue)
+            await Reply(lexicalFallback ? $"{BotText.OpenAiBilling(billingIssue)}\n{BotText.Lexical}" : BotText.OpenAiBilling(billingIssue));
+        else if (lexicalFallback)
+            await Reply(BotText.Lexical);
         if (hits.Length == 0)
         {
             await Reply(wide ? BotText.NoResults : BotText.NoCloseResults);
@@ -165,7 +171,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
 
     private async Task<bool> IndexNext(CancellationToken stop)
     {
-        if (api is null || !await api.HasBudget() ||
+        if (api is null || !api.CanRetryBilling || !await api.HasBudget() ||
             await store.Claim(allowed, pipeline) is not { } job) return false;
         var post = job.Post;
         string? staged = null;
@@ -186,6 +192,11 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         catch (BudgetExceeded)
         {
             await store.Fail(job, "BudgetExceeded", true, 300, defer: true);
+            return false;
+        }
+        catch (OpenAiBillingUnavailable error)
+        {
+            await store.Fail(job, error.Issue.ToString(), true, OpenAi.BillingRetrySeconds, defer: true);
             return false;
         }
         catch (Exception e) when (!stop.IsCancellationRequested && e is not NpgsqlException)

@@ -109,6 +109,7 @@ public class MvpTests
             await VerifyQueueStopsOnlyAtBudget(reopened, root);
             await VerifyStatsReply(reopened, root);
             await VerifyAlbumReply(reopened, root);
+            await VerifyBillingRecovery(reopened, builder.ConnectionString, root);
         }
         finally
         {
@@ -125,6 +126,105 @@ public class MvpTests
             reply(request, stop);
 
         public static HttpResponseMessage Json(object body) => new() { Content = JsonContent.Create(body) };
+    }
+
+    private sealed class BillingClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task VerifyBillingRecovery(MvpStore store, string connection, string root)
+    {
+        var staging = Path.Combine(root, "staging");
+        const string locator = "unpaid.image";
+        var staged = Path.Combine(staging, locator);
+        File.Copy(Path.Combine(root, "sample.png"), staged);
+        await store.Enqueue(new(new(Buffer, 41), "buffer", "export", locator, locator, Pipeline, ""));
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var clock = new BillingClock();
+        int openAiCalls = 0, polls = 0;
+        List<string> messages = [];
+        using var api = new OpenAi(new StubHttp((request, _) =>
+        {
+            if (++openAiCalls == 1)
+            {
+                var error = StubHttp.Json(new { error = new { code = "credit_balance_exhausted" } });
+                error.StatusCode = System.Net.HttpStatusCode.TooManyRequests;
+                return Task.FromResult(error);
+            }
+            return Task.FromResult(request.RequestUri!.AbsolutePath == "/v1/embeddings"
+                ? StubHttp.Json(new
+                {
+                    usage = new { prompt_tokens = 1 },
+                    data = new[] { new { embedding = new float[1536] } }
+                })
+                : StubHttp.Json(new
+                {
+                    usage = new { input_tokens = 1, output_tokens = 1 },
+                    output = new[] { new { type = "message", content = new[] { new
+                    {
+                        type = "output_text",
+                        text = """{"description":"кот","visible_text":null,"humor":null,"usage_contexts":[],"keywords":[],"text_keywords":[],"language":"ru"}"""
+                    } } } }
+                }));
+        }), "test", "fake", 1, 1, 2, clock);
+
+        using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+        {
+            if (request.RequestUri!.Segments[^1] == "sendMessage")
+            {
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                messages.Add(body.String("text")!);
+                return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
+            }
+            Assert.AreEqual("getUpdates", request.RequestUri.Segments[^1]);
+            switch (++polls)
+            {
+                case 1:
+                    return StubHttp.Json(new
+                    {
+                        ok = true,
+                        result = new[] { "/stats", "кофейня" }.Select((query, i) => new
+                        {
+                            update_id = 200 + i,
+                            message = new { text = query, chat = new { id = 42, type = "private" }, from = new { id = 42 } }
+                        })
+                    });
+                case 2:
+                    Assert.AreEqual(1, openAiCalls);
+                    Assert.IsTrue(messages.Any(m => m.Contains("Индексация на паузе. На балансе OpenAI закончились деньги.")));
+                    CollectionAssert.Contains(messages, "На балансе OpenAI закончились деньги.\nПоиск только по тексту.");
+                    Assert.IsTrue(File.Exists(staged));
+                    await using (var db = new NpgsqlConnection(connection))
+                    {
+                        await db.OpenAsync(token);
+                        await using var expire = new NpgsqlCommand("""
+                            UPDATE memeory.index_jobs SET next_attempt=now()
+                            WHERE chat_id=$1 AND message_id=41 AND status='Pending' AND attempts=0
+                              AND lease_id IS NULL AND last_error='BalanceExhausted' AND next_attempt>now()
+                            """, db);
+                        expire.Parameters.AddWithValue(Buffer);
+                        Assert.AreEqual(1, await expire.ExecuteNonQueryAsync(token));
+                    }
+                    clock.Now = clock.Now.AddSeconds(OpenAi.BillingRetrySeconds);
+                    break;
+                default:
+                    stop.Cancel();
+                    break;
+            }
+            return StubHttp.Json(new { ok = true, result = Array.Empty<object>() });
+        }));
+
+        var bot = new Bot(store, telegram, 42, api, Pipeline, staging, true, new() { [Buffer] = null });
+        try { await bot.Run(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Assert.AreEqual(3, polls);
+        Assert.AreEqual(3, openAiCalls);
+        Assert.IsNull(api.BillingIssue);
+        Assert.IsFalse(File.Exists(staged));
+        Assert.AreEqual("Indexed: 35", await store.Stats([Buffer]));
     }
 
     private static async Task VerifyQueueStopsOnlyAtBudget(MvpStore store, string root)

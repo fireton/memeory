@@ -154,6 +154,7 @@ public static class BotText
     public const string NoCloseResults = "Близких совпадений не нашёл. Попробуй /wide с тем же запросом.";
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
     public const string EmptyQueue = "Заданий пока нет.";
+    public const string IndexingPaused = "Индексация на паузе. ";
     public const string Lexical = "Поиск только по тексту.";
     public const string InvalidScope = "Доступные варианты: main, buffer, all. Буферный канал нужно настроить отдельно.";
     public const string InvalidLink = "Нужна ссылка на пост из настроенного канала.";
@@ -172,4 +173,9 @@ public static class BotText
             ? $"{today}\nОстаток: {Dollars(Math.Max(0, cap - spent))} из {Dollars(cap)}"
             : $"{today}\nДневной лимит не задан.";
     }
+
+    public static string OpenAiBilling(OpenAiBillingIssue issue) =>
+        issue == OpenAiBillingIssue.BalanceExhausted
+            ? "На балансе OpenAI закончились деньги."
+            : "OpenAI отклонил запрос из-за баланса или квоты аккаунта.";
 }

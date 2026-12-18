@@ -40,7 +40,7 @@ public class QueryCache(TimeProvider clock, int capacity = 128, int lifetimeSeco
             entries[key] = (clock.GetUtcNow().AddSeconds(lifetimeSeconds), vector);
             return (vector, "miss");
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or BudgetExceeded)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or BudgetExceeded or OpenAiBillingUnavailable)
         {
             return (null, "lexical-only");
         }
