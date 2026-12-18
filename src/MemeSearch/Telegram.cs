@@ -29,7 +29,9 @@ public sealed class Telegram : IDisposable
 
     private async Task<JsonElement> Call(string method, object body, CancellationToken stop)
     {
-        using var response = await http.PostAsJsonAsync($"{botPath}/{method}", body, stop);
+        // A bot token contains ':'. Put it in a rooted path so it cannot become a URI scheme.
+        var endpoint = new Uri(http.BaseAddress!, $"/{botPath}/{method}");
+        using var response = await http.PostAsJsonAsync(endpoint, body, stop);
         if (response.StatusCode >= HttpStatusCode.InternalServerError)
             throw new TelegramError((int)response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>(stop);

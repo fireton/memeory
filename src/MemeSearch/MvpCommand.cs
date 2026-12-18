@@ -26,6 +26,11 @@ public static class MvpCommand
             }
             return 0;
         }
+        catch (TelegramError error)
+        {
+            Console.Error.WriteLine($"Telegram startup failed (API code {error.Code}). Check bot token, channel ID and membership.");
+            return 1;
+        }
         catch (Exception error)
         {
             var detail = error is InvalidOperationException && error.Message.StartsWith("Telegram error ", StringComparison.Ordinal)
@@ -60,6 +65,7 @@ public static class MvpCommand
             Dictionary<long, string?> names = [];
             foreach (var id in channels)
                 names[id] = (await telegram.Chat(id, stop.Token)).String("username");
+            Console.WriteLine($"Telegram connected. Watching {names.Count} channel(s).");
             var bot = new Bot(store, telegram, owner, api, MvpOptions.Pipeline, MvpOptions.Staging,
                 MvpOptions.Indexing, max, names);
             await bot.Run(stop.Token);
