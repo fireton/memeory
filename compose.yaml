@@ -1,0 +1,23 @@
+name: memeory-lab
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_DB: memeory_eval
+      POSTGRES_USER: memeory
+      POSTGRES_PASSWORD_FILE: /run/secrets/password
+    secrets: [password]
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memeory -d memeory_eval"]
+      interval: 2s
+      retries: 20
+      timeout: 3s
+secrets:
+  password:
+    file: .local/postgres-password
+volumes:
+  pgdata: {}

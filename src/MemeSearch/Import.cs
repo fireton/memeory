@@ -1,0 +1,165 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Processing;
+
+namespace MemeSearch;
+
+public static class Media
+{
+    public const int MaxBytes = 10_000_000;
+
+    public static async Task<byte[]> Read(Stream stream, CancellationToken stop = default)
+    {
+        using var output = new MemoryStream();
+        var buffer = new byte[16384];
+        while (true)
+        {
+            var length = await stream.ReadAsync(buffer, stop);
+            if (length == 0) return output.ToArray();
+            if (output.Length + length > MaxBytes) throw new InvalidDataException("Image exceeds byte limit");
+            output.Write(buffer, 0, length);
+        }
+    }
+
+    public static async Task<byte[]> ReadFile(string file)
+    {
+        await using var stream = File.OpenRead(file);
+        return await Read(stream);
+    }
+
+    public static void Validate(byte[] bytes)
+    {
+        var format = Image.DetectFormat(bytes);
+        if (format?.Name is not ("JPEG" or "PNG" or "WebP"))
+            throw new InvalidDataException("Unsupported image format");
+        var info = Image.Identify(bytes);
+        if (info is null || (long)info.Width * info.Height > 25_000_000)
+            throw new InvalidDataException("Invalid image dimensions");
+        if (format.Name == "WebP" && bytes.Length > 20 && bytes.AsSpan(12, 4).SequenceEqual("VP8X"u8)
+            && (bytes[20] & 2) != 0)
+            throw new InvalidDataException("Animated WebP");
+    }
+
+    public static byte[] ForVision(byte[] bytes)
+    {
+        Validate(bytes);
+        using var image = Image.Load(bytes);
+        if (image.Frames.Count != 1) throw new InvalidDataException("Animated image");
+        image.Mutate(img => img.AutoOrient());
+        if (Math.Max(image.Width, image.Height) > 1600)
+            image.Mutate(img => img.Resize(new ResizeOptions { Mode = ResizeMode.Max, Size = new Size(1600, 1600) }));
+        using var output = new MemoryStream();
+        image.SaveAsJpeg(output);
+        return output.ToArray();
+    }
+}
+
+public static class JsonFields
+{
+    public static JsonElement Field(this JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var field) ? field : default;
+
+    public static string? String(this JsonElement element, string name) =>
+        element.Field(name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
+
+    public static long Number(this JsonElement element, string name) =>
+        element.Field(name) is { ValueKind: JsonValueKind.Number } field && field.TryGetInt64(out var value) ? value : 0;
+
+    public static DateTimeOffset? UnixDate(this JsonElement element, string name)
+    {
+        var seconds = element.Number(name);
+        if (seconds == 0) long.TryParse(element.String(name), out seconds);
+        return seconds is > 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null;
+    }
+
+    public static string RawOrNull(this JsonElement field) =>
+        field.ValueKind == JsonValueKind.Undefined ? "" : field.GetRawText();
+}
+
+public record ImportCounts(int Eligible, int Missing, int Skipped, int Known, int Queued);
+
+public static class ExportImport
+{
+    public static string RestrictedPath(string root, string file)
+    {
+        if (Path.IsPathRooted(file) || file.Contains('\\') || file.Split('/').Any(p => p is "" or "." or ".."))
+            throw new InvalidDataException("Invalid media path");
+        string current = Path.GetFullPath(root);
+        if (new DirectoryInfo(current).LinkTarget is not null)
+            throw new InvalidDataException("Export root is a symbolic link");
+        var parts = file.Split('/');
+        for (var index = 0; index < parts.Length; index++)
+        {
+            current = Path.Combine(current, parts[index]);
+            FileSystemInfo info = index == parts.Length - 1 ? new FileInfo(current) : new DirectoryInfo(current);
+            if (info.LinkTarget is not null) throw new InvalidDataException("Symbolic links are not accepted");
+        }
+        return current;
+    }
+
+    public static async Task<ImportCounts> Run(string export, long channel, string scope, string staging,
+        string pipeline, MvpStore? store, bool dry)
+    {
+        if (!dry && store is null) throw new ArgumentException("A database is required");
+        var path = Path.GetFullPath(export);
+        using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
+        var chat = json.RootElement;
+        var id = chat.Number("id");
+        if (chat.String("type") is not ("public_channel" or "private_channel") ||
+            (id != channel && id != Publication.ChannelNumber(channel)) ||
+            chat.Field("messages").ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Expected the selected channel's single-chat JSON export");
+        int eligible = 0, missing = 0, skipped = 0, known = 0, queued = 0;
+        foreach (var msg in chat.Field("messages").EnumerateArray())
+        {
+            var file = msg.String("photo") ??
+                (msg.String("mime_type") is "image/jpeg" or "image/png" or "image/webp" ? msg.String("file") : null);
+            var number = msg.Number("id");
+            if (msg.String("type") != "message" || number is <= 0 or > int.MaxValue || file is null)
+            {
+                skipped++;
+                continue;
+            }
+            byte[] bytes;
+            try
+            {
+                var media = RestrictedPath(Path.GetDirectoryName(path)!, file);
+                bytes = await Media.ReadFile(media);
+                Media.Validate(bytes);
+            }
+            catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                missing++;
+                continue;
+            }
+            catch (Exception e) when (e is InvalidDataException or UnknownImageFormatException or InvalidImageContentException)
+            {
+                skipped++;
+                continue;
+            }
+            eligible++;
+            var text = msg.Field("text");
+            var caption = text.ValueKind == JsonValueKind.Array
+                ? string.Concat(text.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : e.String("text")))
+                : msg.String("text") ?? "";
+            var fingerprint = Convert.ToHexString(SHA256.HashData(bytes)) + ":" +
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(caption)));
+            var post = new SourcePost(new(channel, (int)number), scope, "export", Guid.NewGuid().ToString("N") + ".image",
+                fingerprint, pipeline, caption, msg.String("forwarded_from"), msg.UnixDate("date_unixtime"));
+            if (store is not null && await store.Known(post))
+            {
+                known++;
+                continue;
+            }
+            if (dry) continue;
+            Directory.CreateDirectory(staging);
+            var staged = Path.Combine(staging, post.Locator);
+            await File.WriteAllBytesAsync(staged, bytes);
+            if (await store!.Enqueue(post)) queued++;
+            else File.Delete(staged);
+        }
+        return new(eligible, missing, skipped, known, queued);
+    }
+}

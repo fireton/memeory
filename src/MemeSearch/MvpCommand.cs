@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Runtime.InteropServices;
+
+namespace MemeSearch;
+
+public static class MvpCommand
+{
+    public static async Task<int> Run(string[] args)
+    {
+        try
+        {
+            if (args is ["import", ..])
+            {
+                await Import(args[1..]);
+                return 0;
+            }
+            if (args is not (["migrate"] or ["health"] or ["bot"])) return Usage();
+            await using var store = new MvpStore(MvpOptions.Required("ConnectionStrings__Memeory"));
+            if (args is ["migrate"]) await store.Migrate();
+            if (args is ["health"]) await store.Check();
+            if (args is ["bot"])
+            {
+                await store.Check();
+                await RunBot(store);
+            }
+            return 0;
+        }
+        catch (Exception error)
+        {
+            var detail = error is InvalidOperationException && error.Message.StartsWith("Telegram error ", StringComparison.Ordinal)
+                ? " " + error.Message : "";
+            Console.Error.WriteLine($"MVP command failed ({error.GetType().Name}).{detail}");
+            return 1;
+        }
+    }
+
+    private static async Task RunBot(MvpStore store)
+    {
+        var owner = long.Parse(MvpOptions.Required("Telegram__AllowedUserId"), CultureInfo.InvariantCulture);
+        var channels = MvpOptions.Channels;
+        foreach (var channel in channels) Publication.ChannelNumber(channel);
+        if (owner <= 0 || channels.Distinct().Count() != channels.Length) throw new ArgumentException();
+        using var stop = new CancellationTokenSource();
+        void Cancel(PosixSignalContext context) { context.Cancel = true; stop.Cancel(); }
+        using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Cancel);
+        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Cancel);
+        using var telegram = new Telegram(MvpOptions.Required("Telegram__BotToken"));
+        using var api = MvpOptions.Get("OpenAI__ApiKey") is null ? null : OpenAi.FromEnvironment(useDefaults: true);
+        if (MvpOptions.Indexing && api is null) throw new InvalidOperationException("OpenAI__ApiKey");
+        if (api is not null)
+        {
+            api.ReadDailySpend = store.Spend;
+            api.SaveUsage = store.AddUsage;
+        }
+        var max = int.Parse(MvpOptions.Get("Indexing__MaxImagesPerRun") ?? "30", CultureInfo.InvariantCulture);
+        if (max <= 0) throw new ArgumentException("Invalid indexing limit");
+        try
+        {
+            Dictionary<long, string?> names = [];
+            foreach (var id in channels)
+                names[id] = (await telegram.Chat(id, stop.Token)).String("username");
+            var bot = new Bot(store, telegram, owner, api, MvpOptions.Pipeline, MvpOptions.Staging,
+                MvpOptions.Indexing, max, names);
+            await bot.Run(stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private static async Task Import(string[] args)
+    {
+        if (args is not (["--export", _, "--channel-id", _, "--scope", _] or
+            ["--export", _, "--channel-id", _, "--scope", _, "--dry-run"]))
+            throw new ArgumentException("Invalid import arguments");
+        var id = long.Parse(args[3], CultureInfo.InvariantCulture);
+        var scope = args[5];
+        if (scope is not ("main" or "buffer") || MvpOptions.Scope(id) != scope)
+            throw new ArgumentException("The channel is not configured for this scope");
+        var dry = args.Length == 7;
+        await using var store = MvpOptions.Get("ConnectionStrings__Memeory") is { } dsn ? new MvpStore(dsn) : null;
+        var stats = await ExportImport.Run(args[1], id, scope, MvpOptions.Staging, MvpOptions.Pipeline, store, dry);
+        Console.WriteLine(JsonSerializer.Serialize(stats));
+        if (dry)
+        {
+            Console.WriteLine(store is null ? "Existing jobs were not checked (no connection string)." : "Existing jobs checked.");
+            if ((MvpOptions.Get("OpenAI__VisionModel") ?? "gpt-4.1") == "gpt-4.1")
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Approximate cost based on pilot: USD {(stats.Eligible - stats.Known) * 0.00459m:F4}."));
+        }
+    }
+
+    public static int Usage()
+    {
+        Console.WriteLine("Usage: demo | live --allow-paid-api | migrate | health | bot");
+        Console.WriteLine("       import --export FILE --channel-id ID --scope main|buffer [--dry-run]");
+        return 2;
+    }
+}

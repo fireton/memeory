@@ -1,0 +1,257 @@
+using System.Text.Json;
+using Npgsql;
+
+namespace MemeSearch;
+
+public record SourcePost(Publication Id, string Scope, string Source, string Locator, string Fingerprint,
+    string Pipeline, string Caption, string? Origin = null, DateTimeOffset? Published = null);
+public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
+public record SearchHit(Publication Id, string Description);
+
+public sealed class MvpStore(string connection) : IAsyncDisposable
+{
+    private readonly NpgsqlDataSource db = NpgsqlDataSource.Create(connection);
+
+    private static NpgsqlCommand Command(NpgsqlCommand cmd, object?[] values)
+    {
+        foreach (var value in values) cmd.Parameters.AddWithValue(value ?? DBNull.Value);
+        return cmd;
+    }
+
+    private NpgsqlCommand Query(string sql, params object?[] parameters) =>
+        Command(db.CreateCommand(sql), parameters);
+
+    private static NpgsqlCommand Query(NpgsqlTransaction tx, string sql, params object?[] parameters) =>
+        Command(new NpgsqlCommand(sql, tx.Connection, tx), parameters);
+
+    private async Task<object?> Scalar(string sql, params object?[] parameters)
+    {
+        await using var cmd = Query(sql, parameters);
+        return await cmd.ExecuteScalarAsync();
+    }
+
+    public async Task Migrate()
+    {
+        using var stream = typeof(MvpStore).Assembly.GetManifestResourceStream("MemeSearch.MvpSchema.sql")!;
+        using var reader = new StreamReader(stream);
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using var cmd = Query(tx, "SELECT pg_advisory_xact_lock(61920166); " + await reader.ReadToEndAsync());
+        await cmd.ExecuteNonQueryAsync();
+        await tx.CommitAsync();
+    }
+
+    public async Task Check() =>
+        await Scalar("SELECT count(*) FROM memeory.memes WHERE false");
+
+    public async Task<long> Offset() => Convert.ToInt64(await Scalar(
+        "SELECT next_offset FROM memeory.telegram_state WHERE singleton"));
+
+    public async Task<bool> Known(SourcePost post) => (bool)(await Scalar("""
+        SELECT EXISTS (SELECT FROM memeory.index_jobs WHERE chat_id=$1 AND message_id=$2
+        AND (status='Removed' OR (fingerprint=$3 AND pipeline=$4)
+             OR (source='telegram' AND $5='export')))
+        """, post.Id.Chat, post.Id.Message, post.Fingerprint, post.Pipeline, post.Source))!;
+
+    public async Task<bool> Enqueue(SourcePost? post, long? offset = null)
+    {
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        var changed = false;
+        if (offset is { } next)
+        {
+            await using var update = Query(tx, """
+                INSERT INTO memeory.telegram_state (next_offset) VALUES ($1)
+                ON CONFLICT (singleton) DO UPDATE SET next_offset=excluded.next_offset
+                WHERE telegram_state.next_offset < excluded.next_offset
+                """, next);
+            if (await update.ExecuteNonQueryAsync() == 0) return false;
+        }
+
+        if (post is { } p)
+        {
+            await using var job = Query(tx, """
+                INSERT INTO memeory.index_jobs AS j
+                    (chat_id,message_id,scope,source,locator,fingerprint,pipeline,caption,origin,published_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                ON CONFLICT (chat_id,message_id) DO UPDATE SET
+                    scope=excluded.scope, source=excluded.source, locator=excluded.locator,
+                    fingerprint=excluded.fingerprint, pipeline=excluded.pipeline, caption=excluded.caption,
+                    origin=excluded.origin, published_at=excluded.published_at, status='Pending',
+                    revision=j.revision+1, attempts=0, next_attempt=now(), lease_id=NULL, lease_until=NULL,last_error=NULL
+                WHERE j.status <> 'Removed'
+                  AND NOT (j.source='telegram' AND excluded.source='export')
+                  AND (j.fingerprint,j.pipeline) IS DISTINCT FROM (excluded.fingerprint,excluded.pipeline)
+                """, p.Id.Chat, p.Id.Message, p.Scope, p.Source, p.Locator, p.Fingerprint,
+                p.Pipeline, p.Caption, p.Origin, p.Published);
+            changed = await job.ExecuteNonQueryAsync() != 0;
+        }
+
+        await tx.CommitAsync();
+        return changed;
+    }
+
+    public async Task<IndexJob?> Claim(long[] channels, string pipeline)
+    {
+        await using var cmd = Query("""
+            WITH target AS (
+                SELECT chat_id,message_id FROM memeory.index_jobs
+                WHERE chat_id=ANY($1) AND ((status='Pending' AND next_attempt<=now())
+                    OR (status='Processing' AND lease_until<=now()))
+                ORDER BY next_attempt,chat_id,message_id LIMIT 1 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE memeory.index_jobs j SET status='Processing', attempts=attempts+1,
+                pipeline=$2, lease_id=$3, lease_until=now()+interval '5 minutes'
+            FROM target t WHERE j.chat_id=t.chat_id AND j.message_id=t.message_id
+            RETURNING j.chat_id,j.message_id,scope,source,locator,fingerprint,pipeline,caption,revision,lease_id,attempts
+            """, channels, pipeline, Guid.NewGuid());
+        await using var row = await cmd.ExecuteReaderAsync();
+        if (!await row.ReadAsync()) return null;
+        var post = new SourcePost(new(row.GetInt64(0), row.GetInt32(1)), row.GetString(2), row.GetString(3),
+            row.GetString(4), row.GetString(5), row.GetString(6), row.GetString(7));
+        return new(post, row.GetInt64(8), row.GetGuid(9), row.GetInt32(10));
+    }
+
+    public async Task<bool> Complete(IndexJob job, Analysis analysis, float[] embedding, string model)
+    {
+        var p = job.Post;
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using var mark = Query(tx, """
+            UPDATE memeory.index_jobs SET status='Indexed',lease_id=NULL,lease_until=NULL,last_error=NULL
+            WHERE chat_id=$1 AND message_id=$2 AND revision=$3 AND lease_id=$4 AND status='Processing'
+            """, p.Id.Chat, p.Id.Message, job.Revision, job.Lease);
+        if (await mark.ExecuteNonQueryAsync() != 1) return false;
+
+        await using var save = Query(tx, """
+            INSERT INTO memeory.memes (chat_id,message_id,analysis,vision_model,embedding_model,
+                prompt_version,visible,keywords,caption,embedding)
+            VALUES ($1,$2,$3::jsonb,$4,'text-embedding-3-small',$5,$6,$7,$8,$9::real[]::vector)
+            ON CONFLICT (chat_id,message_id) DO UPDATE SET analysis=excluded.analysis,
+                vision_model=excluded.vision_model,embedding_model=excluded.embedding_model,prompt_version=excluded.prompt_version,
+                visible=excluded.visible,keywords=excluded.keywords,caption=excluded.caption,
+                embedding=excluded.embedding,indexed_at=now()
+            """, p.Id.Chat, p.Id.Message, JsonSerializer.Serialize(analysis), model, OpenAi.PromptVersion,
+            Search.Normalize(analysis.VisibleText), Search.Normalize(string.Join(' ', analysis.Keywords)),
+            Search.Normalize(p.Caption), embedding);
+        await save.ExecuteNonQueryAsync();
+        await tx.CommitAsync();
+        return true;
+    }
+
+    public async Task Fail(IndexJob job, string error, bool retry, int retryAfter = 0, bool defer = false)
+    {
+        await using var cmd = Query("""
+            UPDATE memeory.index_jobs SET status=$5,lease_id=NULL,lease_until=NULL,last_error=$6,
+                next_attempt=now()+($7 * interval '1 second'), attempts=attempts-CASE WHEN $8 THEN 1 ELSE 0 END
+            WHERE chat_id=$1 AND message_id=$2 AND revision=$3 AND lease_id=$4 AND status='Processing'
+            """, job.Post.Id.Chat, job.Post.Id.Message, job.Revision, job.Lease,
+            defer || retry && job.Attempts < 5 ? "Pending" : "Failed", error,
+            Math.Max(retryAfter, Math.Min(300, 5 << Math.Min(job.Attempts, 6))), defer);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<bool> Remove(Publication id)
+    {
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using var mark = Query(tx, """
+            UPDATE memeory.index_jobs SET status='Removed',revision=revision+1,lease_id=NULL,lease_until=NULL
+            WHERE chat_id=$1 AND message_id=$2
+            """, id.Chat, id.Message);
+        if (await mark.ExecuteNonQueryAsync() == 0) return false;
+        await using var delete = Query(tx, "DELETE FROM memeory.memes WHERE chat_id=$1 AND message_id=$2", id.Chat, id.Message);
+        await delete.ExecuteNonQueryAsync();
+        await tx.CommitAsync();
+        return true;
+    }
+
+    public async Task<bool> Reindex(Publication id, string pipeline)
+    {
+        await using var cmd = Query("""
+            UPDATE memeory.index_jobs SET status='Pending',revision=revision+1,pipeline=$3,
+                attempts=0,next_attempt=now(),lease_id=NULL,lease_until=NULL,last_error=NULL
+            WHERE chat_id=$1 AND message_id=$2 AND source='telegram' AND status<>'Removed'
+            """, id.Chat, id.Message, pipeline);
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
+    public async Task<string> Scope(long user) => (string?)await Scalar(
+        "SELECT scope FROM memeory.user_settings WHERE user_id=$1", user) ?? "main";
+
+    public async Task SetScope(long user, string scope)
+    {
+        await using var cmd = Query("""
+            INSERT INTO memeory.user_settings VALUES ($1,$2)
+            ON CONFLICT (user_id) DO UPDATE SET scope=excluded.scope
+            """, user, scope);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<string> Stats(long[] channels)
+    {
+        await using var cmd = Query("""
+            SELECT status,count(*) FROM memeory.index_jobs WHERE chat_id=ANY($1) GROUP BY status ORDER BY status
+            """, channels);
+        await using var rows = await cmd.ExecuteReaderAsync();
+        List<string> statuses = [];
+        while (await rows.ReadAsync()) statuses.Add($"{rows.GetString(0)}: {rows.GetInt64(1)}");
+        return string.Join("\n", statuses);
+    }
+
+    public async Task<decimal> Spend() => (decimal)(await Scalar("""
+        SELECT coalesce(sum(estimated_usd),0) FROM memeory.api_usage WHERE day=(now() AT TIME ZONE 'UTC')::date
+        """))!;
+
+    public async Task AddUsage(int input, int output, decimal cost)
+    {
+        await using var cmd = Query("""
+            INSERT INTO memeory.api_usage AS u VALUES ((now() AT TIME ZONE 'UTC')::date,$1,$2,$3)
+            ON CONFLICT (day) DO UPDATE SET input_tokens=u.input_tokens+excluded.input_tokens,
+                output_tokens=u.output_tokens+excluded.output_tokens,estimated_usd=u.estimated_usd+excluded.estimated_usd
+            """, input, output, cost);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5)
+    {
+        const string columns = "m.chat_id,m.message_id,m.analysis->>'Description'";
+        const string source = """
+            FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
+            WHERE m.chat_id=ANY($1) AND j.status='Indexed'
+            """;
+        const string lexical = """
+            , strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
+              (SELECT count(*) FROM unnest(string_to_array($2,' ')) word
+               WHERE word=ANY(string_to_array(visible || ' ' || keywords || ' ' || m.caption,' '))) score
+            """;
+        Dictionary<string, SearchHit> hits = [];
+        async Task<(string[] IDs, string[] Exact)> Read(NpgsqlCommand cmd, bool hasExact)
+        {
+            await using var owned = cmd;
+            await using var rows = await owned.ExecuteReaderAsync();
+            List<string> ids = [], exact = [];
+            while (await rows.ReadAsync())
+            {
+                var id = new Publication(rows.GetInt64(0), rows.GetInt32(1));
+                var key = $"{id.Chat}/{id.Message}";
+                hits[key] = new(id, rows.GetString(2));
+                ids.Add(key);
+                if (hasExact && rows.GetBoolean(3)) exact.Add(key);
+            }
+            return (ids.ToArray(),exact.ToArray());
+        }
+
+        var words = await Read(Query($"""
+            SELECT * FROM (SELECT {columns}{lexical} {source}) ranked
+            WHERE score>0 ORDER BY exact DESC,score DESC,chat_id,message_id
+            """, channels, normalized), true);
+        string[] semantic = embedding is null ? [] : (await Read(Query($"""
+            SELECT {columns} {source}
+            ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT 20
+            """, channels, embedding), false)).IDs;
+        return Search.Fuse(words.Exact, semantic, words.IDs).Take(limit).Select(id => hits[id]).ToArray();
+    }
+
+    public ValueTask DisposeAsync() => db.DisposeAsync();
+}

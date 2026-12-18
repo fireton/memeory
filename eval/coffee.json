@@ -1,0 +1,11 @@
+{
+  "id": "coffee",
+  "expectedVisibleText": "ща кофейку бахну и норм",
+  "expectedKeywords": ["кофе"],
+  "queries": [
+    { "kind": "phrase", "query": "ща кофейку бахну и норм", "expectedIds": ["coffee"] },
+    { "kind": "word", "query": "кофейку", "expectedIds": ["coffee"] },
+    { "kind": "keyword", "query": "кофе", "expectedIds": ["coffee"] },
+    { "kind": "situation", "query": "хочу взбодриться", "relevantIds": ["coffee"] }
+  ]
+}

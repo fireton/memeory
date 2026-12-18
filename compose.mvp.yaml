@@ -1,0 +1,59 @@
+name: memeory
+
+x-app-image: &app-image
+  build: .
+  image: memeory-app:local
+
+x-db-client: &db-client
+  ConnectionStrings__Memeory: Host=postgres;Port=5432;Database=memeory;Username=memeory;GSS Encryption Mode=Disable
+  PGPASSWORD: ${MEMEORY_POSTGRES_PASSWORD:?Set MEMEORY_POSTGRES_PASSWORD in .env}
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: memeory
+      POSTGRES_USER: memeory
+      POSTGRES_PASSWORD: ${MEMEORY_POSTGRES_PASSWORD:?Set MEMEORY_POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "memeory", "-d", "memeory"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app-image
+    command: ["migrate"]
+    environment: *db-client
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *app-image
+    env_file: ${MEMEORY_ENV_FILE:-.env}
+    environment: *db-client
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    volumes:
+      - staging:/data/staging
+      - type: bind
+        source: ${MEMEORY_EXPORT_DIR:-./.local/exports}
+        target: /import
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "dotnet", "MemeSearch.dll", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+volumes:
+  pgdata: {}
+  staging: {}

@@ -1,0 +1,286 @@
+{
+  "images": [
+    {
+      "id": "coffee",
+      "analysis": {
+        "description": "человек с чашкой",
+        "visibleText": "ща кофейку бахну и норм",
+        "keywords": [
+          "кофе"
+        ],
+        "textKeywords": [
+          "кофе"
+        ],
+        "usageContexts": [
+          "хочу взбодриться"
+        ]
+      }
+    },
+    {
+      "id": "sample-1",
+      "analysis": {
+        "description": "вторая чашка",
+        "visibleText": "ещё кофе",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      },
+      "caption": "ща кофейку бахну и норм"
+    },
+    {
+      "id": "sample-2",
+      "analysis": {
+        "description": "обед",
+        "visibleText": null,
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-3",
+      "analysis": {
+        "description": "релиз",
+        "visibleText": "Релиз,\nв пятницу!",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-4",
+      "analysis": {
+        "description": "будильник",
+        "visibleText": "мем 4",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-5",
+      "analysis": {
+        "description": "чай",
+        "visibleText": "мем 5",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-6",
+      "analysis": {
+        "description": "кот",
+        "visibleText": "мем 6",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-7",
+      "analysis": {
+        "description": "зонт",
+        "visibleText": "мем 7",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-8",
+      "analysis": {
+        "description": "дождь",
+        "visibleText": "мем 8",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-9",
+      "analysis": {
+        "description": "солнце",
+        "visibleText": "мем 9",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-10",
+      "analysis": {
+        "description": "работа",
+        "visibleText": "мем 10",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-11",
+      "analysis": {
+        "description": "утро",
+        "visibleText": "мем 11",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-12",
+      "analysis": {
+        "description": "баг",
+        "visibleText": "мем 12",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-13",
+      "analysis": {
+        "description": "отпуск",
+        "visibleText": "мем 13",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-14",
+      "analysis": {
+        "description": "собака",
+        "visibleText": "мем 14",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-15",
+      "analysis": {
+        "description": "снег",
+        "visibleText": "мем 15",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-16",
+      "analysis": {
+        "description": "метро",
+        "visibleText": "мем 16",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-17",
+      "analysis": {
+        "description": "поезд",
+        "visibleText": "мем 17",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-18",
+      "analysis": {
+        "description": "танцы",
+        "visibleText": "мем 18",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-19",
+      "analysis": {
+        "description": "компьютер",
+        "visibleText": "мем 19",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-20",
+      "analysis": {
+        "description": "встреча",
+        "visibleText": "мем 20",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-21",
+      "analysis": {
+        "description": "сон",
+        "visibleText": "мем 21",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-22",
+      "analysis": {
+        "description": "луна",
+        "visibleText": "мем 22",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      }
+    },
+    {
+      "id": "sample-23",
+      "analysis": {
+        "description": "буфер",
+        "visibleText": "кофе",
+        "keywords": [],
+        "textKeywords": [],
+        "usageContexts": []
+      },
+      "scope": "buffer"
+    }
+  ],
+  "queries": [
+    {
+      "kind": "multiline",
+      "query": "релиз в пятницу",
+      "expectedIds": [
+        "sample-3"
+      ],
+      "scope": "main"
+    },
+    {
+      "kind": "description",
+      "query": "обед",
+      "expectedIds": [
+        "sample-2"
+      ],
+      "scope": "main"
+    },
+    {
+      "kind": "scope",
+      "query": "кофе",
+      "expectedIds": [
+        "sample-23"
+      ],
+      "scope": "buffer"
+    },
+    {
+      "kind": "fragment",
+      "query": "бахну и норм",
+      "expectedIds": [
+        "coffee"
+      ],
+      "scope": "main"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/MemeSearch/MemeSearch.csproj" />
+  <Project Path="tests/MemeSearch.Tests/MemeSearch.Tests.csproj" />
+</Solution>

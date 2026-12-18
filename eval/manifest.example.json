@@ -1,0 +1,21 @@
+{
+  "images": [
+    {
+      "id": "coffee",
+      "file": "coffee.jpg",
+      "expectedVisibleText": "ща кофейку бахну и норм",
+      "expectedKeywords": [
+        "кофе"
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "kind": "keyword",
+      "query": "кофе",
+      "expectedIds": [
+        "coffee"
+      ]
+    }
+  ]
+}

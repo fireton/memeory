@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">Memeory</title>
+  <desc id="desc">A mint green memory chip housing an original, bewildered black-and-white doodle cat.</desc>
+  <!-- Chip contacts -->
+  <g fill="#2CCB8E">
+    <rect x="25" y="128" width="74" height="30" rx="13"/>
+    <rect x="413" y="128" width="74" height="30" rx="13"/>
+    <rect x="128" y="25" width="30" height="74" rx="13"/>
+    <rect x="128" y="413" width="30" height="74" rx="13"/>
+    <rect x="25" y="184" width="74" height="30" rx="13"/>
+    <rect x="413" y="184" width="74" height="30" rx="13"/>
+    <rect x="184" y="25" width="30" height="74" rx="13"/>
+    <rect x="184" y="413" width="30" height="74" rx="13"/>
+    <rect x="25" y="241" width="74" height="30" rx="13"/>
+    <rect x="413" y="241" width="74" height="30" rx="13"/>
+    <rect x="241" y="25" width="30" height="74" rx="13"/>
+    <rect x="241" y="413" width="30" height="74" rx="13"/>
+    <rect x="25" y="298" width="74" height="30" rx="13"/>
+    <rect x="413" y="298" width="74" height="30" rx="13"/>
+    <rect x="298" y="25" width="30" height="74" rx="13"/>
+    <rect x="298" y="413" width="30" height="74" rx="13"/>
+    <rect x="25" y="354" width="74" height="30" rx="13"/>
+    <rect x="413" y="354" width="74" height="30" rx="13"/>
+    <rect x="354" y="25" width="30" height="74" rx="13"/>
+    <rect x="354" y="413" width="30" height="74" rx="13"/>
+  </g>
+  <rect x="67" y="67" width="378" height="378" rx="59" fill="#25282B"/>
+  <rect x="94" y="94" width="324" height="324" rx="42" fill="#FFF8E9"/>
+  <!-- A hand-drawn, asymmetrical cat with a permanently puzzled expression. -->
+  <g stroke="#202124" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path stroke-width="8" d="M201 401 C178 404 163 395 158 379 L137 389 L145 365 L117 374 Q121 350 130 325 Q111 295 113 275 Q123 243 145 219 Q150 176 165 140 Q169 131 175 139 L215 173 Q260 153 313 166 L359 130 Q366 125 370 137 Q378 170 377 197 Q394 218 403 248 Q406 269 404 297 L395 348 L378 339 L373 375 L358 363 Q340 385 326 390 Q302 399 284 399"/>
+    <path stroke="none" fill="#202124" d="M211 178 Q239 154 270 156 Q282 158 277 174 Q272 187 253 188 L239 185 Q229 199 213 202 Q195 205 191 196 Q189 184 211 178Z"/>
+    <path stroke-width="7.5" d="M189 243 Q187 226 207 221 Q234 212 253 230 Q269 245 256 263 Q242 284 215 278 Q192 273 189 251 Z"/>
+    <path stroke-width="7" d="M310 225 Q303 212 316 202 Q331 192 346 202 Q363 215 358 230 Q352 247 335 247 Q317 247 310 225Z"/>
+    <circle cx="229" cy="248" r="5.4" fill="#202124" stroke="none"/>
+    <circle cx="336" cy="222" r="4.9" fill="#202124" stroke="none"/>
+    <path stroke-width="7" d="M179 238 Q220 225 252 213 M307 187 Q329 200 355 201"/>
+    <path stroke-width="7" d="M263 294 Q274 291 284 290"/>
+    <!-- Whiskers intentionally differ in direction and length. -->
+    <path stroke-width="6" d="M104 288 Q143 269 166 275 M111 332 Q139 307 166 299 M150 340 Q174 322 187 316 M360 265 Q382 258 407 254 M364 287 Q391 285 409 294 M356 307 Q386 317 406 332"/>
+  </g>
+</svg>
