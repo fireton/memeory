@@ -213,7 +213,10 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5)
+    public Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5) =>
+        Find(normalized, channels, () => Task.FromResult(embedding), limit);
+
+    public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed, int limit = 5)
     {
         const string columns = "m.chat_id,m.message_id,m.analysis->>'Description'";
         const string source = """
@@ -246,6 +249,10 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             SELECT * FROM (SELECT {columns}{lexical} {source}) ranked
             WHERE score>0 ORDER BY exact DESC,score DESC,chat_id,message_id
             """, channels, normalized), true);
+        if (normalized.Contains(' ') && words.Exact.Length > 0)
+            return words.Exact.Take(limit).Select(id => hits[id]).ToArray();
+
+        var embedding = await embed();
         string[] semantic = embedding is null ? [] : (await Read(Query($"""
             SELECT {columns} {source}
             ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT 20

@@ -108,9 +108,14 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         }
         var scope = await store.Scope(owner);
         var filter = scope == "all" ? allowed : allowed.Where(id => MvpOptions.Scope(id) == scope).ToArray();
-        var embedding = api is null ? null : (await cache.Get(query, api)).Vector;
-        var hits = await store.Find(normalized, embedding, filter);
-        if (embedding is null) await Reply(BotText.Lexical);
+        var lexicalFallback = false;
+        var hits = await store.Find(normalized, filter, async () =>
+        {
+            var embedding = api is null ? null : (await cache.Get(query, api)).Vector;
+            lexicalFallback = embedding is null;
+            return embedding;
+        });
+        if (lexicalFallback) await Reply(BotText.Lexical);
         if (hits.Length == 0)
         {
             await Reply(BotText.NoResults);

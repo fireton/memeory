@@ -259,5 +259,23 @@ public class MvpTests
         Assert.IsTrue(await store.Remove(update.Id));
         Assert.IsFalse(await store.Complete(edited, analysis, vector, "test"));
         Assert.IsFalse(await store.Enqueue(update, 12));
+
+        var similar = new Publication(Main, 22);
+        var queryVector = await embeddings.Embed("достойная смерть");
+        Assert.IsTrue(await store.Enqueue(update with
+        {
+            Id = similar, Caption = "достойная смерть"
+        }));
+        var similarJob = await store.Claim([Main], Pipeline);
+        Assert.IsNotNull(similarJob);
+        Assert.IsTrue(await store.Complete(similarJob, analysis with { VisibleText = "про смерть" }, queryVector, "test"));
+
+        var exact = await store.Find(Search.Normalize("Достойная, смерть!"), [Main],
+            () => throw new AssertFailedException("Exact phrase should not request an embedding"));
+        CollectionAssert.AreEqual(new[] { post.Post.Id }, exact.Select(hit => hit.Id).ToArray());
+        var oneWord = await store.Find("смерть", queryVector, [Main]);
+        Assert.AreEqual(2, oneWord.Length);
+        var byDescription = await store.Find("два объевшихся кота", vector, [Main]);
+        Assert.IsTrue(byDescription.Any(hit => hit.Id == post.Post.Id));
     }
 }
