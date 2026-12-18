@@ -146,6 +146,7 @@ public static class BotText
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
         /scope main | buffer | all — выбрать канал
         /wide запрос — широкий поиск, до 10 результатов
+        /score ID запрос — оценка совпадения для конкретного мема
         /stats — очередь и расход за сутки
         /remove ссылка — убрать пост из поиска
         /reindex ссылка — повторно обработать пост
@@ -153,6 +154,9 @@ public static class BotText
     public const string NoResults = "Ничего не найдено.";
     public const string NoCloseResults = "Близких совпадений не нашёл. Попробуй /wide с тем же запросом.";
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
+    public const string ScoreUsage = "Напиши /score, ID сообщения и запрос. Например: /score 279 девушка с кружкой.";
+    public const string ScoreUnavailable = "Не удалось получить эмбеддинг запроса для расчёта сходства.";
+    public const string ScoreAmbiguous = "Такой ID есть в обоих каналах. Сначала выбери канал через /scope.";
     public const string EmptyQueue = "Заданий пока нет.";
     public const string IndexingPaused = "Индексация на паузе. ";
     public const string Lexical = "Поиск только по тексту.";
@@ -178,4 +182,17 @@ public static class BotText
         issue == OpenAiBillingIssue.BalanceExhausted
             ? "На балансе OpenAI закончились деньги."
             : "OpenAI отклонил запрос из-за баланса или квоты аккаунта.";
+
+    public static string Score(SemanticPosition position, double threshold, int place)
+    {
+        static string Format(double value) => value.ToString("0.0000", CultureInfo.GetCultureInfo("ru-RU"));
+        var status = position.Distance > 1 - threshold ? "ниже порога"
+            : position.Rank > MvpStore.SemanticCandidateLimit ? "за пределами семантического топ-20"
+            : "прошёл семантический отбор";
+        var result = place == 0 ? "в топ-5 нет" : $"{place}-е место";
+        return $"Мем {position.Id.Message}\n" +
+            $"Косинусное сходство: {Format(1 - position.Distance)}. Порог: {Format(threshold)}.\n" +
+            $"Место по смыслу до фильтра: {position.Rank}. Итог: {status}.\n" +
+            $"Обычная выдача: {result}.";
+    }
 }

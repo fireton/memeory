@@ -7,9 +7,11 @@ public record SourcePost(Publication Id, string Scope, string Source, string Loc
     string Pipeline, string Caption, string? Origin = null, DateTimeOffset? Published = null, string? AlbumFileId = null);
 public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
 public record SearchHit(Publication Id, string Description, string? AlbumFileId = null, string? ExportFingerprint = null);
+public record SemanticPosition(Publication Id, double Distance, long Rank);
 
 public sealed class MvpStore(string connection) : IAsyncDisposable
 {
+    public const int SemanticCandidateLimit = 20;
     private readonly NpgsqlDataSource db = NpgsqlDataSource.Create(connection);
 
     private static NpgsqlCommand Command(NpgsqlCommand cmd, object?[] values)
@@ -221,6 +223,26 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
     public Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5, bool wide = false) =>
         Find(normalized, channels, () => Task.FromResult(embedding), limit, wide);
 
+    public async Task<SemanticPosition[]> SemanticPositions(int messageId, float[] embedding, long[] channels)
+    {
+        await using var cmd = Query("""
+            WITH distances AS MATERIALIZED (
+                SELECT m.chat_id,m.message_id,embedding <=> $2::real[]::vector AS distance
+                FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
+                WHERE m.chat_id=ANY($1) AND j.status='Indexed'
+            ), ranked AS (
+                SELECT *,row_number() OVER (ORDER BY distance,chat_id,message_id) AS rank
+                FROM distances WHERE distance <= 2
+            )
+            SELECT chat_id,message_id,distance,rank FROM ranked WHERE message_id=$3 ORDER BY rank
+            """, channels, embedding, messageId);
+        await using var rows = await cmd.ExecuteReaderAsync();
+        List<SemanticPosition> positions = [];
+        while (await rows.ReadAsync())
+            positions.Add(new(new(rows.GetInt64(0), rows.GetInt32(1)), rows.GetDouble(2), rows.GetInt64(3)));
+        return positions.ToArray();
+    }
+
     public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed,
         int limit = 5, bool wide = false, SearchThresholds? thresholds = null)
     {
@@ -281,8 +303,8 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         string[] semantic = embedding is null ? [] : (await Read(Query($"""
             SELECT {columns} {source}
             AND (embedding <=> $2::real[]::vector) <= $3
-            ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT 20
-            """, channels, embedding, wide ? 2d : 1d - thresholds.CosineSimilarity), false)).IDs;
+            ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT $4
+            """, channels, embedding, wide ? 2d : 1d - thresholds.CosineSimilarity, SemanticCandidateLimit), false)).IDs;
         return Search.Fuse(words.Exact, semantic, words.IDs).Take(limit).Select(id => hits[id]).ToArray();
     }
 

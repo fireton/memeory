@@ -87,6 +87,9 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                     : "";
                 await Reply($"{(stats.Length == 0 ? BotText.EmptyQueue : stats)}\n\n{budget}{paused}");
                 return;
+            case "/score":
+                await Reply(await Score(argument));
+                return;
             case "/scope":
                 if (argument is not ("main" or "buffer" or "all") || argument == "buffer" && allowed.Length < 2)
                     await Reply(BotText.InvalidScope);
@@ -113,8 +116,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             await Reply(wide && query.Length == 0 ? BotText.WideUsage : BotText.InvalidQuery);
             return;
         }
-        var scope = await store.Scope(owner);
-        var filter = scope == "all" ? allowed : allowed.Where(id => MvpOptions.Scope(id) == scope).ToArray();
+        var filter = await SearchChannels();
         var lexicalFallback = false;
         var hits = await store.Find(normalized, filter, async () =>
         {
@@ -142,6 +144,35 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 await Reply($"{description}\n{link}");
             }
         }
+    }
+
+    private async Task<long[]> SearchChannels()
+    {
+        var scope = await store.Scope(owner);
+        return scope == "all" ? allowed : allowed.Where(id => MvpOptions.Scope(id) == scope).ToArray();
+    }
+
+    private async Task<string> Score(string argument)
+    {
+        var parts = argument.Split(' ', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var messageId) || messageId <= 0 ||
+            parts[1].Length > 512 || Search.Normalize(parts[1]) is not { Length: > 0 } normalized)
+            return BotText.ScoreUsage;
+
+        if (api is null) return BotText.ScoreUnavailable;
+        var (embedding, _) = await cache.Get(parts[1], api);
+        if (embedding is null)
+            return api.BillingIssue is { } issue ? BotText.OpenAiBilling(issue) : BotText.ScoreUnavailable;
+
+        var filter = await SearchChannels();
+        var positions = await store.SemanticPositions(messageId, embedding, filter);
+        if (positions.Length == 0) return BotText.Unknown;
+        if (positions.Length > 1) return BotText.ScoreAmbiguous;
+
+        var position = positions[0];
+        var results = await store.Find(normalized, filter, () => Task.FromResult<float[]?>(embedding), thresholds: thresholds);
+        var place = Array.FindIndex(results, hit => hit.Id == position.Id) + 1;
+        return BotText.Score(position, (thresholds ?? new SearchThresholds()).CosineSimilarity, place);
     }
 
     private async Task<bool> TryAlbum(SearchHit[] hits, CancellationToken stop)

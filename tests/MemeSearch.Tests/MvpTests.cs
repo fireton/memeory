@@ -140,16 +140,19 @@ public class MvpTests
         {
             Description = "Жуткая девушка стоит в коридоре.", VisibleText = null, Keywords = ["девушка"]
         };
-        async Task Index(Publication publication, Analysis metadata)
+        var queryVector = new float[1536];
+        queryVector[0] = 1;
+        var orthogonal = new float[1536];
+        orthogonal[1] = 1;
+        async Task Index(Publication publication, Analysis metadata, float[] vector)
         {
             await store.Enqueue(new(publication, "main", "telegram", "file", $"photo-{publication.Message}", Pipeline, ""));
             var job = await store.Claim([channel], Pipeline);
             Assert.IsNotNull(job);
-            var vector = await new Synthetic().Embed(metadata.Semantic(null));
             Assert.IsTrue(await store.Complete(job, metadata, vector, "test"));
         }
-        await Index(id, analysis);
-        await Index(new(channel, 280), distractor);
+        await Index(id, analysis, orthogonal);
+        await Index(new(channel, 280), distractor, queryVector);
 
         foreach (var query in new[] { "девушка с кружкой у окна", "красноватый дым", "кот окно кружка" })
         {
@@ -159,6 +162,43 @@ public class MvpTests
         var exact = await store.Find(Search.Normalize("вырву тебе глаз"), [channel],
             () => throw new AssertFailedException("Exact OCR phrase should bypass embedding."));
         CollectionAssert.AreEqual(new[] { id }, exact.Select(h => h.Id).ToArray());
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        int calls = 0;
+        string? reply = null;
+        using var api = new OpenAi(new StubHttp(async (request, token) =>
+        {
+            calls++;
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            Assert.AreEqual("девушка с кружкой", body.String("input"));
+            return StubHttp.Json(new
+            {
+                usage = new { prompt_tokens = 4 },
+                data = new[] { new { embedding = queryVector } }
+            });
+        }), "test", "fake", 1, 1, 2);
+        using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/sendMessage", StringComparison.Ordinal))
+            {
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                reply = body.String("text");
+                return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
+            }
+            if (reply is not null) stop.Cancel();
+            using var updates = JsonDocument.Parse("""
+                {"ok":true,"result":[{"update_id":300,"message":{"text":"/score 279 девушка с кружкой",
+                   "chat":{"id":42,"type":"private"},"from":{"id":42}}}]}
+                """);
+            return StubHttp.Json(updates.RootElement.Clone());
+        }));
+        await store.SetScope(42, "all");
+        var bot = new Bot(store, telegram, 42, api, Pipeline, "", false, new() { [channel] = null });
+        try { await bot.Run(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual("Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
+            "Место по смыслу до фильтра: 2. Итог: ниже порога.\nОбычная выдача: в топ-5 нет.", reply);
     }
 
     private sealed class BillingClock : TimeProvider
