@@ -92,6 +92,7 @@ public class MvpTests
             Assert.IsNull(await reopened.Claim([Main], Pipeline));
             Assert.AreEqual(1, (await reopened.Find("достойная смерть", null, [Main])).Length);
             await VerifyQueueStopsOnlyAtBudget(reopened, root);
+            await VerifyStatsReply(reopened, root);
         }
         finally
         {
@@ -172,6 +173,42 @@ public class MvpTests
         Assert.AreEqual(2, pauses);
         Assert.AreEqual(34, visionCalls);
         Assert.AreEqual("Indexed: 34", await store.Stats([Buffer]));
+    }
+
+    private static async Task VerifyStatsReply(MvpStore store, string root)
+    {
+        await store.AddUsage(12, 3, 0.4321m);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var api = new OpenAi(new StubHttp((_, _) =>
+            throw new AssertFailedException("/stats called OpenAI")), "test", "fake", 1, 1, 2m);
+        string? reply = null;
+        using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/sendMessage", StringComparison.Ordinal))
+            {
+                var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                reply = payload.String("text");
+                return StubHttp.Json(new { ok = true, result = new { message_id = 1 } });
+            }
+            if (reply is not null) stop.Cancel();
+            using var updates = JsonDocument.Parse("""
+                {"ok":true,"result":[{"update_id":100,"message":{"text":"/stats",
+                   "chat":{"id":42,"type":"private"},"from":{"id":42}}}]}
+                """);
+            return StubHttp.Json(updates.RootElement.Clone());
+        }));
+        var bot = new Bot(store, telegram, 42, api, Pipeline, root, false, new() { [Buffer] = null });
+        try { await bot.Run(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+
+        Assert.AreEqual("Indexed: 34\n\nРасход сегодня (UTC): 0,4321 $\nОстаток: 1,5679 $ из 2,00 $", reply);
+    }
+
+    [TestMethod]
+    public void DailyBudgetNeverDisplaysNegativeRemainingSpend()
+    {
+        Assert.AreEqual("Расход сегодня (UTC): 2,01 $\nОстаток: 0,00 $ из 2,00 $",
+            BotText.DailyBudget(2.01m, 2m));
     }
 
     private static async Task VerifyImport(string connection, string root)

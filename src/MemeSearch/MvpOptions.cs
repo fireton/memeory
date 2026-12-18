@@ -17,6 +17,9 @@ public static class MvpOptions
     public static string Staging => Path.GetFullPath(Get("Storage__StagingPath") ?? ".local/staging");
     public static string ExportRoot => Path.GetFullPath(Get("Storage__ExportPath") ?? ".local/exports");
     public static bool Indexing => Get("Indexing__Enabled") == "true";
+    public static decimal? DailyBudget =>
+        decimal.TryParse(Get("Indexing__MaxEstimatedCostUsd"), System.Globalization.CultureInfo.InvariantCulture, out var budget)
+        && budget > 0 ? budget : null;
     public static string Pipeline => $"{OpenAi.PromptVersion}/{Get("OpenAI__VisionModel") ?? "gpt-4.1"}/text-embedding-3-small/v1";
 }
 

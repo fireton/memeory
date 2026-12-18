@@ -77,7 +77,9 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 return;
             case "/stats":
                 var stats = await store.Stats(allowed);
-                await Reply(stats.Length == 0 ? BotText.NoResults : stats);
+                var spend = await store.Spend();
+                var budget = BotText.DailyBudget(spend, api?.DailyLimit ?? MvpOptions.DailyBudget);
+                await Reply($"{(stats.Length == 0 ? BotText.EmptyQueue : stats)}\n\n{budget}");
                 return;
             case "/scope":
                 if (argument is not ("main" or "buffer" or "all") || argument == "buffer" && allowed.Length < 2)

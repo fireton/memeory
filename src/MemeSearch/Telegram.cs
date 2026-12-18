@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -109,11 +110,12 @@ public static class BotText
         Напиши, что изображено на меме, процитируй надпись или опиши ситуацию.
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
         /scope main | buffer | all — выбрать канал
-        /stats — состояние индексации
+        /stats — очередь и расход за сутки
         /remove ссылка — убрать пост из поиска
         /reindex ссылка — повторно обработать пост
         """;
     public const string NoResults = "Ничего не найдено.";
+    public const string EmptyQueue = "Заданий пока нет.";
     public const string Lexical = "Поиск только по тексту.";
     public const string InvalidScope = "Доступные варианты: main, buffer, all. Буферный канал нужно настроить отдельно.";
     public const string InvalidLink = "Нужна ссылка на пост из настроенного канала.";
@@ -123,4 +125,13 @@ public static class BotText
     public const string Unknown = "Пост не найден в индексе.";
     public const string Reimport = "Повторная обработка доступна для постов, полученных ботом. Для старого поста понадобится экспорт.";
     public const string InvalidQuery = "В запросе должно быть от 1 до 512 символов и хотя бы одна буква или цифра.";
+
+    public static string DailyBudget(decimal spent, decimal? limit)
+    {
+        static string Dollars(decimal value) => value.ToString("0.00##", CultureInfo.GetCultureInfo("ru-RU")) + " $";
+        var today = $"Расход сегодня (UTC): {Dollars(spent)}";
+        return limit is { } cap
+            ? $"{today}\nОстаток: {Dollars(Math.Max(0, cap - spent))} из {Dollars(cap)}"
+            : $"{today}\nДневной лимит не задан.";
+    }
 }

@@ -36,7 +36,8 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
     public decimal Cost { get; private set; }
     public int InputTokens { get; private set; }
     public int OutputTokens { get; private set; }
-    private readonly decimal inputRate, outputRate, limit;
+    private readonly decimal inputRate, outputRate;
+    public decimal DailyLimit { get; }
     public Func<Task<decimal>>? ReadDailySpend { get; set; }
     public Func<int, int, decimal, Task>? SaveUsage { get; set; }
 
@@ -51,7 +52,7 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
             useDefaultRates && MvpOptions.Get(key) is null ? fallback : Price(key);
         return new OpenAi(new HttpClientHandler(), vision, Required("OpenAI__ApiKey"),
             Rate("Lab__VisionInputPerMillion", 2m), Rate("Lab__VisionOutputPerMillion", 8m),
-            Price("Indexing__MaxEstimatedCostUsd"));
+            MvpOptions.DailyBudget ?? throw new InvalidOperationException("Indexing__MaxEstimatedCostUsd"));
     }
 
     public OpenAi(HttpMessageHandler handler, string vision, string key, decimal input, decimal output, decimal budget)
@@ -59,12 +60,12 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
         VisionModel = vision;
         http = new(handler) { BaseAddress = new("https://api.openai.com/v1/"), Timeout = TimeSpan.FromSeconds(45) };
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
-        (inputRate, outputRate, limit) = (input, output, budget);
-        if (Math.Min(inputRate, outputRate) <= 0 || limit <= 0) throw new ArgumentException();
+        (inputRate, outputRate, DailyLimit) = (input, output, budget);
+        if (Math.Min(inputRate, outputRate) <= 0 || DailyLimit <= 0) throw new ArgumentException();
     }
 
     public async Task<bool> HasBudget() =>
-        (ReadDailySpend is null ? Cost : await ReadDailySpend()) < limit;
+        (ReadDailySpend is null ? Cost : await ReadDailySpend()) < DailyLimit;
 
     private async Task<JsonElement> Post(string path, object body)
     {
