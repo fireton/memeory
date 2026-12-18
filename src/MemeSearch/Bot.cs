@@ -123,10 +123,10 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         }
         foreach (var hit in hits)
         {
-            var link = hit.Id.Link(channels[hit.Id.Chat]);
-            try { await telegram.Copy(owner, hit.Id, link, stop); }
+            try { await telegram.Copy(owner, hit.Id, stop); }
             catch (TelegramError error) when (error.Code is 400 or 403)
             {
+                var link = hit.Id.Link(channels[hit.Id.Chat]);
                 var description = hit.Description[..Math.Min(hit.Description.Length, 500)];
                 await Reply($"{description}\n{link}");
             }

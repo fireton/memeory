@@ -49,11 +49,10 @@ public sealed class Telegram : IDisposable
     public Task<JsonElement> Send(long chat, string text, CancellationToken stop) => Call("sendMessage",
         new { chat_id = chat, text, link_preview_options = new { is_disabled = true } }, stop);
 
-    public Task<JsonElement> Copy(long owner, Publication id, string url, CancellationToken stop) =>
+    public Task<JsonElement> Copy(long owner, Publication id, CancellationToken stop) =>
         Call("copyMessage", new
         {
-            chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption = "",
-            reply_markup = new { inline_keyboard = new[] { new[] { new { text = BotText.Original, url } } } }
+            chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption = ""
         }, stop);
 
     public async Task<byte[]> Download(string fileId, CancellationToken stop)
@@ -105,7 +104,6 @@ public sealed class Telegram : IDisposable
 
 public static class BotText
 {
-    public const string Original = "Открыть в канале";
     public const string Help = """
         Напиши, что изображено на меме, процитируй надпись или опиши ситуацию.
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
