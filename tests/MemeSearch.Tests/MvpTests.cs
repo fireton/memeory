@@ -2,8 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 
 namespace MemeSearch.Tests;
 
@@ -13,6 +12,22 @@ public class MvpTests
     private const long Main = -1001234567890;
     private const long Buffer = -1001234567891;
     private const string Pipeline = "test-pipeline";
+
+    [TestMethod]
+    [DataRow(MagickFormat.Jpeg, "jpg")]
+    [DataRow(MagickFormat.Png, "png")]
+    [DataRow(MagickFormat.WebP, "webp")]
+    public void MediaConvertsSupportedFormatsAndResizes(MagickFormat format, string extension)
+    {
+        using var image = new MagickImage(MagickColors.White, 1700, 850);
+        var original = image.ToByteArray(format);
+        Assert.AreEqual(extension, Media.Validate(original));
+        var prepared = Media.ForVision(original);
+        Assert.AreEqual("jpg", Media.Validate(prepared));
+        var size = new MagickImageInfo(prepared);
+        Assert.AreEqual(1600U, size.Width);
+        Assert.AreEqual(800U, size.Height);
+    }
 
     [TestMethod]
     public void DiscoverOneArchiveWithoutFollowingLinks()
@@ -284,8 +299,8 @@ public class MvpTests
     {
         var staging = Path.Combine(root, "staging");
         var export = Path.Combine(root, "result.json");
-        using (var image = new Image<Rgba32>(4,4))
-            await image.SaveAsPngAsync(Path.Combine(root, "sample.png"));
+        using (var image = new MagickImage(MagickColors.White, 4, 4))
+            await File.WriteAllBytesAsync(Path.Combine(root, "sample.png"), image.ToByteArray(MagickFormat.Png));
         await File.WriteAllTextAsync(export, """
             {"id":1234567890,"type":"private_channel","messages":[
               {"id":17,"type":"message","photo":"sample.png","text":["тест ",{"type":"bold","text":"подпись"}],

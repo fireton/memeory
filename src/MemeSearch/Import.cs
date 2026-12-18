@@ -1,8 +1,8 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
+using ImageMagick;
 
 namespace MemeSearch;
 
@@ -29,30 +29,57 @@ public static class Media
         return await Read(stream);
     }
 
-    public static void Validate(byte[] bytes)
+    private static MagickFormat Inspect(byte[] bytes)
     {
-        var format = Image.DetectFormat(bytes);
-        if (format?.Name is not ("JPEG" or "PNG" or "WebP"))
+        ReadOnlySpan<byte> header = bytes;
+        MagickFormat format;
+        if (bytes is [255, 216, 255, ..]) format = MagickFormat.Jpeg;
+        else if (bytes is [137, 80, 78, 71, 13, 10, 26, 10, ..])
+        {
+            format = MagickFormat.Png;
+            // The animation control chunk must precede the first image data chunk.
+            var chunks = header[8..];
+            while (chunks.Length >= 12)
+            {
+                var type = chunks.Slice(4, 4);
+                if (type.SequenceEqual("IDAT"u8)) break;
+                if (type.SequenceEqual("acTL"u8)) throw new InvalidDataException("Animated PNG");
+                var size = BinaryPrimitives.ReadUInt32BigEndian(chunks);
+                if (size > chunks.Length - 12) throw new InvalidDataException("Invalid PNG chunk");
+                chunks = chunks[(12 + (int)size)..];
+            }
+        }
+        else if (header.Length >= 12 && header[..4].SequenceEqual("RIFF"u8) &&
+            header.Slice(8, 4).SequenceEqual("WEBP"u8))
+        {
+            format = MagickFormat.WebP;
+            if (header.Length > 20 && header.Slice(12, 4).SequenceEqual("VP8X"u8) && (header[20] & 2) != 0)
+                throw new InvalidDataException("Animated WebP");
+        }
+        else
             throw new InvalidDataException("Unsupported image format");
-        var info = Image.Identify(bytes);
-        if (info is null || (long)info.Width * info.Height > 25_000_000)
+
+        var info = new MagickImageInfo(bytes, new MagickReadSettings { Format = format });
+        if (info.Width == 0 || info.Height == 0 || (ulong)info.Width * info.Height > 25_000_000)
             throw new InvalidDataException("Invalid image dimensions");
-        if (format.Name == "WebP" && bytes.Length > 20 && bytes.AsSpan(12, 4).SequenceEqual("VP8X"u8)
-            && (bytes[20] & 2) != 0)
-            throw new InvalidDataException("Animated WebP");
+        return format;
     }
+
+    public static string Validate(byte[] bytes) => Inspect(bytes) switch
+    {
+        MagickFormat.Jpeg => "jpg",
+        MagickFormat.Png => "png",
+        _ => "webp"
+    };
 
     public static byte[] ForVision(byte[] bytes)
     {
-        Validate(bytes);
-        using var image = Image.Load(bytes);
-        if (image.Frames.Count != 1) throw new InvalidDataException("Animated image");
-        image.Mutate(img => img.AutoOrient());
+        using var image = new MagickImage(bytes, Inspect(bytes));
+        image.AutoOrient();
         if (Math.Max(image.Width, image.Height) > 1600)
-            image.Mutate(img => img.Resize(new ResizeOptions { Mode = ResizeMode.Max, Size = new Size(1600, 1600) }));
-        using var output = new MemoryStream();
-        image.SaveAsJpeg(output);
-        return output.ToArray();
+            image.Resize(1600, 1600);
+        image.Strip();
+        return image.ToByteArray(MagickFormat.Jpeg);
     }
 }
 
@@ -163,8 +190,7 @@ public static class ExportImport
                     var bytes = await Media.ReadFile(file);
                     var hash = Convert.ToHexString(SHA256.HashData(bytes));
                     if (!hit.ExportFingerprint!.StartsWith(hash + ":", StringComparison.Ordinal)) continue;
-                    Media.Validate(bytes);
-                    var extension = Image.DetectFormat(bytes)!.FileExtensions.First();
+                    var extension = Media.Validate(bytes);
                     photos[id] = new(null, bytes, $"meme.{extension}");
                     needed.Remove(id);
                 }
@@ -205,7 +231,7 @@ public static class ExportImport
                 missing++;
                 continue;
             }
-            catch (Exception e) when (e is InvalidDataException or UnknownImageFormatException or InvalidImageContentException)
+            catch (Exception e) when (e is InvalidDataException or MagickException)
             {
                 skipped++;
                 continue;

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Npgsql;
-using SixLabors.ImageSharp;
+using ImageMagick;
 
 namespace MemeSearch;
 
@@ -157,7 +157,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             return true;
         }
         catch (Exception e) when (e is TelegramError { Code: 400 or 403 } or IOException or InvalidDataException
-            or JsonException or UnauthorizedAccessException or UnknownImageFormatException or InvalidImageContentException)
+            or JsonException or UnauthorizedAccessException or MagickException)
         {
             return false;
         }
