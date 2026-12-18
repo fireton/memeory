@@ -7,7 +7,7 @@ public record SourcePost(Publication Id, string Scope, string Source, string Loc
     string Pipeline, string Caption, string? Origin = null, DateTimeOffset? Published = null, string? AlbumFileId = null);
 public record IndexJob(SourcePost Post, long Revision, Guid Lease, int Attempts);
 public record SearchHit(Publication Id, string Description, string? AlbumFileId = null, string? ExportFingerprint = null);
-public record SemanticPosition(Publication Id, double Distance, long Rank);
+public record SemanticPosition(Publication Id, double Distance, long Rank, string Description);
 public record LexicalEvidence(string[] Matched, int Total, int Minimum, bool Exact);
 public record DeliveredResult(int ReturnedId, Publication Source, int? AlbumId = null, int? AlbumPosition = null);
 
@@ -304,19 +304,20 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
     {
         await using var cmd = Query("""
             WITH distances AS MATERIALIZED (
-                SELECT m.chat_id,m.message_id,embedding <=> $2::real[]::vector AS distance
+                SELECT m.chat_id,m.message_id,embedding <=> $2::real[]::vector AS distance,
+                    coalesce(m.analysis->>'Description', '') AS description
                 FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
                 WHERE m.chat_id=ANY($1) AND j.status='Indexed'
             ), ranked AS (
                 SELECT *,row_number() OVER (ORDER BY distance,chat_id,message_id) AS rank
                 FROM distances WHERE distance <= 2
             )
-            SELECT chat_id,message_id,distance,rank FROM ranked WHERE message_id=$3 ORDER BY rank
+            SELECT chat_id,message_id,distance,rank,description FROM ranked WHERE message_id=$3 ORDER BY rank
             """, channels, embedding, messageId);
         await using var rows = await cmd.ExecuteReaderAsync();
         List<SemanticPosition> positions = [];
         while (await rows.ReadAsync())
-            positions.Add(new(new(rows.GetInt64(0), rows.GetInt32(1)), rows.GetDouble(2), rows.GetInt64(3)));
+            positions.Add(new(new(rows.GetInt64(0), rows.GetInt32(1)), rows.GetDouble(2), rows.GetInt64(3), rows.GetString(4)));
         return positions.ToArray();
     }
 

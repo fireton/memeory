@@ -205,9 +205,10 @@ public class MvpTests
         try { await bot.Run(stop.Token); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Assert.AreEqual(1, calls);
-        const string expected = "Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
+        var expected = "Мем 279\nКосинусное сходство: 0,0000. Порог: 0,3500.\n" +
             "Место по смыслу до фильтра: 2. Итог: ниже порога.\n" +
-            "По словам: 1/2, нужно 2, ниже порога (кружкой).\nОбычная выдача: в топ-5 нет.";
+            "По словам: 1/2, нужно 2, ниже порога (кружкой).\nОбычная выдача: в топ-5 нет.\n\n" +
+            $"Описание в индексе\n{analysis.Description}";
         CollectionAssert.AreEqual(new[] { expected, BotText.ScoreAlbumUsage, expected, expected, expected, expected }, replies.ToArray());
     }
 
@@ -454,10 +455,6 @@ public class MvpTests
                         CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"), token),
                             await attachment.ReadAsByteArrayAsync(token));
                         return StubHttp.Json(new { ok = true, result = new[] { new { message_id = 501 }, new { message_id = 502 } } });
-                    case "sendMessage":
-                        var legend = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
-                        Assert.AreEqual("#1  коты\n#2  ещё один мем", legend.String("text"));
-                        return StubHttp.Json(new { ok = true, result = new { message_id = 503 } });
                     case "copyMessage":
                         var copy = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
                         copies.Add(copy.Number("message_id"));
@@ -478,7 +475,7 @@ public class MvpTests
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 501, 1))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 502, 2))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 501, 2))?.Source);
-        Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 503, 2))?.Source);
+        Assert.AreEqual(new Publication(Main, 23), await store.LatestAlbumSource(42, 2));
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 511))?.Source);
         Assert.IsNull(await store.Delivered(43, 501));
     }

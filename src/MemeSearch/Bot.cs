@@ -248,30 +248,14 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         {
             return false;
         }
-        await SendAlbumNumbers(hits, ids, stop);
-        return true;
-    }
-
-    private async Task SendAlbumNumbers(SearchHit[] hits, long[] ids, CancellationToken stop)
-    {
-        var linked = ids.Length == hits.Length && ids.All(id => id is > 0 and <= int.MaxValue)
-            && ids.Distinct().Count() == ids.Length;
-        var albumId = linked ? (int?)ids[0] : null;
-        if (linked)
+        if (ids.Length == hits.Length && ids.All(id => id is > 0 and <= int.MaxValue)
+            && ids.Distinct().Count() == ids.Length)
+        {
+            var albumId = (int)ids[0];
             await store.SaveDelivered(owner, ids.Select((id, i) =>
                 new DeliveredResult((int)id, hits[i].Id, albumId, i + 1)).ToArray());
-
-        try
-        {
-            var legend = await telegram.Send(owner, BotText.AlbumLegend(hits), stop);
-            var messageId = legend.Number("message_id");
-            if (linked && messageId is > 0 and <= int.MaxValue)
-                await store.SaveDelivered(owner, [new((int)messageId, hits[0].Id, albumId)]);
         }
-        catch (TelegramError e) when (e.Code is 400 or 403 or 429)
-        {
-            Console.Error.WriteLine($"Could not send album numbers: {e.Code}");
-        }
+        return true;
     }
 
     private async Task<bool> IndexNext(CancellationToken stop)

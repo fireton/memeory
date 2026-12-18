@@ -156,7 +156,7 @@ public static class BotText
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
     public const string ScoreUsage = "Ответь на картинку командой /score запрос или пришли /score <ссылка на пост> запрос.";
     public const string ScoreUnknownReply = "Эта картинка не связана с выдачей бота. Пришли /score <ссылка на исходный пост> запрос.";
-    public const string ScoreAlbumUsage = "Укажи номер из списка. Например: /score #3 девушка с кружкой.";
+    public const string ScoreAlbumUsage = "Укажи позицию картинки в альбоме. Например: /score #3 девушка с кружкой.";
     public const string ScoreAlbumMissing = "В этом альбоме нет картинки с таким номером.";
     public const string ScoreLatestAlbumMissing = "В последнем альбоме нет такого номера. Сначала получи альбом через поиск.";
     public const string ScoreOutsideScope = "Этот пост вне текущей области поиска. Сначала выбери канал через /scope.";
@@ -188,19 +188,6 @@ public static class BotText
             ? "На балансе OpenAI закончились деньги."
             : "OpenAI отклонил запрос из-за баланса или квоты аккаунта.";
 
-    public static string AlbumLegend(IReadOnlyList<SearchHit> hits)
-    {
-        static string Short(string description)
-        {
-            var text = Regex.Replace(description, @"\s+", " ").Trim();
-            if (text.Length <= 72) return text;
-            var end = text.LastIndexOf(' ', 72);
-            return text[..(end > 48 ? end : 72)] + "…";
-        }
-
-        return string.Join('\n', hits.Select((hit, i) => $"#{i + 1}  {Short(hit.Description)}"));
-    }
-
     public static string Score(SemanticPosition position, double threshold, LexicalEvidence? words, int place)
     {
         static string Format(double value) => value.ToString("0.0000", CultureInfo.GetCultureInfo("ru-RU"));
@@ -212,10 +199,13 @@ public static class BotText
             $"По словам: {words.Matched.Length}/{words.Total}, нужно {words.Minimum}" +
             (words.Exact ? ", точная надпись" : words.Matched.Length >= words.Minimum ? ", прошёл порог" : ", ниже порога") +
             (words.Matched.Length > 0 ? $" ({string.Join(", ", words.Matched)})" : "") + ".\n";
+        var description = position.Description.Trim();
+        if (description.Length > 1400) description = description[..1400] + "…";
+        var stored = description.Length == 0 ? "" : $"\n\nОписание в индексе\n{description}";
         return $"Мем {position.Id.Message}\n" +
             $"Косинусное сходство: {Format(1 - position.Distance)}. Порог: {Format(threshold)}.\n" +
             $"Место по смыслу до фильтра: {position.Rank}. Итог: {status}.\n" +
             lexical +
-            $"Обычная выдача: {result}.";
+            $"Обычная выдача: {result}.{stored}";
     }
 }
