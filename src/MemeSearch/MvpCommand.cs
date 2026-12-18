@@ -10,11 +10,7 @@ public static class MvpCommand
     {
         try
         {
-            if (args is ["import", ..])
-            {
-                await Import(args[1..]);
-                return 0;
-            }
+            if (args is ["import", ..]) return await Import(args[1..]);
             if (args is not (["migrate"] or ["health"] or ["bot"])) return Usage();
             await using var store = new MvpStore(MvpOptions.Required("ConnectionStrings__Memeory"));
             if (args is ["migrate"]) await store.Migrate();
@@ -73,18 +69,36 @@ public static class MvpCommand
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    private static async Task Import(string[] args)
+    private static async Task<int> Import(string[] args)
     {
-        if (args is not (["--export", _, "--channel-id", _, "--scope", _] or
-            ["--export", _, "--channel-id", _, "--scope", _, "--dry-run"]))
-            throw new ArgumentException("Invalid import arguments");
-        var id = long.Parse(args[3], CultureInfo.InvariantCulture);
-        var scope = args[5];
+        string export;
+        long id;
+        string scope;
+        var dry = args.LastOrDefault() == "--dry-run";
+        if (args is [] or ["--dry-run"])
+        {
+            id = MvpOptions.Main;
+            scope = "main";
+            try { export = ExportImport.FindArchive(MvpOptions.ExportRoot); }
+            catch (InvalidDataException error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 2;
+            }
+        }
+        else if (args is ["--export", _, "--channel-id", _, "--scope", _] or
+            ["--export", _, "--channel-id", _, "--scope", _, "--dry-run"])
+        {
+            export = args[1];
+            id = long.Parse(args[3], CultureInfo.InvariantCulture);
+            scope = args[5];
+        }
+        else return Usage();
+
         if (scope is not ("main" or "buffer") || MvpOptions.Scope(id) != scope)
             throw new ArgumentException("The channel is not configured for this scope");
-        var dry = args.Length == 7;
         await using var store = MvpOptions.Get("ConnectionStrings__Memeory") is { } dsn ? new MvpStore(dsn) : null;
-        var stats = await ExportImport.Run(args[1], id, scope, MvpOptions.Staging, MvpOptions.Pipeline, store, dry);
+        var stats = await ExportImport.Run(export, id, scope, MvpOptions.Staging, MvpOptions.Pipeline, store, dry);
         Console.WriteLine(JsonSerializer.Serialize(stats));
         if (dry)
         {
@@ -93,11 +107,13 @@ public static class MvpCommand
                 Console.WriteLine(FormattableString.Invariant(
                     $"Approximate cost based on pilot: USD {(stats.Eligible - stats.Known) * 0.00459m:F4}."));
         }
+        return 0;
     }
 
     public static int Usage()
     {
         Console.WriteLine("Usage: demo | live --allow-paid-api | migrate | health | bot");
+        Console.WriteLine("       import [--dry-run]");
         Console.WriteLine("       import --export FILE --channel-id ID --scope main|buffer [--dry-run]");
         return 2;
     }

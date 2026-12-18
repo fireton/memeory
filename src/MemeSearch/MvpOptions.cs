@@ -15,6 +15,7 @@ public static class MvpOptions
     public static string? Scope(long channel) => channel == Main ? "main" : channel == Buffer ? "buffer" : null;
     public static long[] Channels => Buffer is { } buffer ? [Main, buffer] : [Main];
     public static string Staging => Path.GetFullPath(Get("Storage__StagingPath") ?? ".local/staging");
+    public static string ExportRoot => Path.GetFullPath(Get("Storage__ExportPath") ?? ".local/exports");
     public static bool Indexing => Get("Indexing__Enabled") == "true";
     public static string Pipeline => $"{OpenAi.PromptVersion}/{Get("OpenAI__VisionModel") ?? "gpt-4.1"}/text-embedding-3-small/v1";
 }

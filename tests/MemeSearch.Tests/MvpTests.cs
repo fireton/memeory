@@ -14,6 +14,29 @@ public class MvpTests
     private const string Pipeline = "test-pipeline";
 
     [TestMethod]
+    public void DiscoverOneArchiveWithoutFollowingLinks()
+    {
+        var root = Directory.CreateTempSubdirectory("memeory-export-");
+        try
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() => ExportImport.FindArchive(root.FullName));
+            var archive = root.CreateSubdirectory("ChatExport test");
+            var json = Path.Combine(archive.FullName, "result.json");
+            File.WriteAllText(json, "{}");
+            Assert.AreEqual(json, ExportImport.FindArchive(root.FullName));
+            File.CreateSymbolicLink(Path.Combine(root.FullName, "result.json"), json);
+            Directory.CreateSymbolicLink(Path.Combine(root.FullName, "linked"), archive.FullName);
+            Assert.AreEqual(json, ExportImport.FindArchive(root.FullName));
+            File.WriteAllText(Path.Combine(root.CreateSubdirectory("another").FullName, "result.json"), "{}");
+            Assert.ThrowsExactly<InvalidDataException>(() => ExportImport.FindArchive(root.FullName));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void TelegramUsesPostIdentityAndFiltersOwnersAndChannels()
     {
         using var update = JsonDocument.Parse("""

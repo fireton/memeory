@@ -82,6 +82,26 @@ public record ImportCounts(int Eligible, int Missing, int Skipped, int Known, in
 
 public static class ExportImport
 {
+    public static string FindArchive(string root)
+    {
+        var directory = new DirectoryInfo(root);
+        if (!directory.Exists || directory.LinkTarget is not null)
+            throw new InvalidDataException("Export folder is missing or is a symbolic link.");
+
+        var matches = directory.EnumerateFiles("result.json", new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            MatchCasing = MatchCasing.CaseSensitive
+        }).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => throw new InvalidDataException("No result.json found in the export folder. Export the channel as JSON first."),
+            1 => matches[0].FullName,
+            _ => throw new InvalidDataException("Multiple result.json files found. Keep one archive or use import --export FILE --channel-id ID --scope main|buffer.")
+        };
+    }
+
     public static string RestrictedPath(string root, string file)
     {
         if (Path.IsPathRooted(file) || file.Contains('\\') || file.Split('/').Any(p => p is "" or "." or ".."))

@@ -109,14 +109,14 @@ docker compose -f compose.mvp.yaml up -d
 scp -r "$HOME/Downloads/ChatExport_2026-12-18" USER@VPS:~/memeory/.local/exports/
 ```
 
-Подставь фактический путь к папке, пользователя и адрес VPS. Для проверки на VPS выполни `find ~/memeory/.local/exports -name result.json`. Compose монтирует `~/memeory/.local/exports/` как `/import/`, поэтому в примере файл будет доступен как `/import/ChatExport_2026-12-18/result.json`.
-
-Из `~/memeory` на VPS сначала запусти dry run. Замени имя папки и ID канала на свои. Если это основной архив, добавь бота в основной канал, укажи его ID в `Telegram__MainChannelId` и примени конфигурацию командой `up -d`.
+Подставь фактический путь к папке, пользователя и адрес VPS. На VPS из каталога Memeory запусти пробный импорт. Приложение само найдёт единственный `result.json` внутри папки экспорта. ID основного канала оно возьмёт из `Telegram__MainChannelId`. Если до этого ты пользовался тестовым каналом, добавь бота в основной канал, укажи его ID в `.env` и примени настройки командой `docker compose -f compose.mvp.yaml up -d app`.
 
 ```sh
-docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main --dry-run
-docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main
+docker compose -f compose.mvp.yaml run --rm app import --dry-run
+docker compose -f compose.mvp.yaml run --rm app import
 ```
+
+При нескольких архивах или для буферного канала укажи файл, ID и область явно. Например, `import --export /import/Buffer/result.json --channel-id -1001234567890 --scope buffer`.
 
 Сначала сверь количество картинок в dry run. Вторая команда только ставит задачи в очередь. По умолчанию бот обрабатывает до 30 картинок за запуск. Если нужно обработать весь архив за один запуск, укажи подходящее значение в `Indexing__MaxImagesPerRun` и проверь дневной оценочный лимит `Indexing__MaxEstimatedCostUsd`. Повторный импорт той же версии пропускает уже известные публикации.
 

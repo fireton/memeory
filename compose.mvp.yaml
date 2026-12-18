@@ -35,7 +35,9 @@ services:
   app:
     <<: *app-image
     env_file: ${MEMEORY_ENV_FILE:-.env}
-    environment: *db-client
+    environment:
+      <<: *db-client
+      Storage__ExportPath: /import
     depends_on:
       migrate:
         condition: service_completed_successfully

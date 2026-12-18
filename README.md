@@ -22,12 +22,14 @@ Compose ждёт готовности PostgreSQL и завершения миг�
 
 В Telegram Desktop открой канал и выбери `⋯` → **«Экспорт истории чата»**. Выбери JSON и фотографии. Telegram сам скачает картинки. Перенеси всю получившуюся папку на VPS, сохраняя структуру. [Подробные шаги и пример копирования](docs/deploy-vps.md#5-импортировать-историю)
 
-Если папка называется `ChatExport_2026-12-18`, путь в контейнере будет `/import/ChatExport_2026-12-18/result.json`. Подставь своё имя папки и ID канала. Для буферного канала укажи `--scope buffer`.
+Из каталога Memeory запусти импорт. Он найдёт единственный `result.json` внутри папки экспорта и возьмёт ID основного канала из `Telegram__MainChannelId`.
 
 ```sh
-docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main --dry-run
-docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main
+docker compose -f compose.mvp.yaml run --rm app import --dry-run
+docker compose -f compose.mvp.yaml run --rm app import
 ```
+
+При нескольких архивах или для буферного канала укажи файл, ID и область явно. Например, `import --export /import/Buffer/result.json --channel-id -1001234567890 --scope buffer`.
 
 Первый вызов проверяет архив и ничего не записывает. Второй ставит задания в очередь. Импорт фиксирует ID исходного канала даже у пересланных постов. Уже обработанные файлы той же версии пропускаются. Успешно проиндексированные копии в staging удаляются. Неудачные и вытесненные обновлением копии могут остаться до ручной очистки. Перед очисткой останови бота и сверяй файлы с активными заданиями в `memeory.index_jobs`.
 
