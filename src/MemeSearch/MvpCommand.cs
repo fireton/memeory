@@ -61,7 +61,7 @@ public static class MvpCommand
                 names[id] = (await telegram.Chat(id, stop.Token)).String("username");
             Console.WriteLine($"Telegram connected. Watching {names.Count} channel(s).");
             var bot = new Bot(store, telegram, owner, api, MvpOptions.Pipeline, MvpOptions.Staging,
-                MvpOptions.Indexing, names);
+                MvpOptions.Indexing, names, thresholds: MvpOptions.GetSearchThresholds());
             await bot.Run(stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

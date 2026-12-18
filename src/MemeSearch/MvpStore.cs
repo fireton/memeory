@@ -218,11 +218,15 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5) =>
-        Find(normalized, channels, () => Task.FromResult(embedding), limit);
+    public Task<SearchHit[]> Find(string normalized, float[]? embedding, long[] channels, int limit = 5, bool wide = false) =>
+        Find(normalized, channels, () => Task.FromResult(embedding), limit, wide);
 
-    public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed, int limit = 5)
+    public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed,
+        int limit = 5, bool wide = false, SearchThresholds? thresholds = null)
     {
+        thresholds ??= new();
+        var terms = Search.LexicalTerms(normalized);
+        var minimumMatches = wide ? 1 : Math.Max(1, (int)Math.Ceiling(terms.Length * thresholds.LexicalCoverage));
         const string columns = """
             m.chat_id,m.message_id,m.analysis->>'Description',j.album_file_id,
             CASE WHEN j.source='export' THEN j.fingerprint END
@@ -233,7 +237,7 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             """;
         const string lexical = """
             , strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
-              (SELECT count(*) FROM unnest(string_to_array($2,' ')) word
+              (SELECT count(*) FROM unnest($3::text[]) word
                WHERE word=ANY(string_to_array(visible || ' ' || keywords || ' ' || m.caption,' '))) score
             """;
         Dictionary<string, SearchHit> hits = [];
@@ -256,16 +260,17 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
 
         var words = await Read(Query($"""
             SELECT * FROM (SELECT {columns}{lexical} {source}) ranked
-            WHERE score>0 ORDER BY exact DESC,score DESC,chat_id,message_id
-            """, channels, normalized), true);
-        if (normalized.Contains(' ') && words.Exact.Length > 0)
+            WHERE exact OR score >= $4 ORDER BY exact DESC,score DESC,chat_id,message_id
+            """, channels, normalized, terms, minimumMatches), true);
+        if (!wide && normalized.Contains(' ') && words.Exact.Length > 0)
             return words.Exact.Take(limit).Select(id => hits[id]).ToArray();
 
         var embedding = await embed();
         string[] semantic = embedding is null ? [] : (await Read(Query($"""
             SELECT {columns} {source}
+            AND (embedding <=> $2::real[]::vector) <= $3
             ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT 20
-            """, channels, embedding), false)).IDs;
+            """, channels, embedding, wide ? 2d : 1d - thresholds.CosineSimilarity), false)).IDs;
         return Search.Fuse(words.Exact, semantic, words.IDs).Take(limit).Select(id => hits[id]).ToArray();
     }
 

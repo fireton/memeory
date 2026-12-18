@@ -145,11 +145,14 @@ public static class BotText
         Напиши, что изображено на меме, процитируй надпись или опиши ситуацию.
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
         /scope main | buffer | all — выбрать канал
+        /wide запрос — широкий поиск, до 10 результатов
         /stats — очередь и расход за сутки
         /remove ссылка — убрать пост из поиска
         /reindex ссылка — повторно обработать пост
         """;
     public const string NoResults = "Ничего не найдено.";
+    public const string NoCloseResults = "Близких совпадений не нашёл. Попробуй /wide с тем же запросом.";
+    public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
     public const string EmptyQueue = "Заданий пока нет.";
     public const string Lexical = "Поиск только по тексту.";
     public const string InvalidScope = "Доступные варианты: main, buffer, all. Буферный канал нужно настроить отдельно.";

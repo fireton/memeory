@@ -6,7 +6,8 @@ using SixLabors.ImageSharp;
 namespace MemeSearch;
 
 public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? api,
-    string pipeline, string staging, bool indexing, Dictionary<long, string?> channels, string? exportRoot = null)
+    string pipeline, string staging, bool indexing, Dictionary<long, string?> channels,
+    string? exportRoot = null, SearchThresholds? thresholds = null)
 {
     private readonly QueryCache cache = new(TimeProvider.System);
     private readonly long[] allowed = channels.Keys.ToArray();
@@ -70,6 +71,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         var parts = query.Split(' ', 2, StringSplitOptions.TrimEntries);
         var argument = parts.Length == 2 ? parts[1] : "";
         var command = parts[0].Split('@', 2)[0];
+        var wide = command == "/wide";
         switch (command)
         {
             case "/start":
@@ -101,10 +103,11 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                     await Reply(await store.Reindex(id, pipeline) ? BotText.Queued : BotText.Reimport);
                 return;
         }
+        if (wide) query = argument;
         var normalized = Search.Normalize(query);
         if (normalized.Length == 0 || query.Length > 512)
         {
-            await Reply(BotText.InvalidQuery);
+            await Reply(wide && query.Length == 0 ? BotText.WideUsage : BotText.InvalidQuery);
             return;
         }
         var scope = await store.Scope(owner);
@@ -115,11 +118,11 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             var embedding = api is null ? null : (await cache.Get(query, api)).Vector;
             lexicalFallback = embedding is null;
             return embedding;
-        });
+        }, limit: wide ? 10 : 5, wide: wide, thresholds: thresholds);
         if (lexicalFallback) await Reply(BotText.Lexical);
         if (hits.Length == 0)
         {
-            await Reply(BotText.NoResults);
+            await Reply(wide ? BotText.NoResults : BotText.NoCloseResults);
             return;
         }
         if (hits.Length > 1 && await TryAlbum(hits, stop)) return;

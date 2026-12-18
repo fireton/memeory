@@ -51,8 +51,23 @@ public record Candidates(string[] Semantic, string[] Text, string[] Lexical, str
 public record Result(string[] A, string[] B, string[] C, Candidates Candidates,
     string Cache, double EmbeddingMs, double SqlMs, double FusionMs);
 
+public record SearchThresholds(decimal LexicalCoverage = 0.60m, double CosineSimilarity = 0.35);
+
 public static class Search
 {
+    private static readonly HashSet<string> CommonWords = new(StringComparer.Ordinal)
+    {
+        "а", "в", "во", "до", "за", "и", "из", "или", "к", "ко", "как", "когда", "на", "но",
+        "о", "об", "от", "по", "под", "про", "с", "со", "у", "что", "это", "я", "ты", "вы"
+    };
+
+    public static string[] LexicalTerms(string normalized)
+    {
+        var words = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
+        var significant = words.Where(word => !CommonWords.Contains(word)).ToArray();
+        return significant.Length == 0 ? words : significant;
+    }
+
     public static string NormalizeTranscript(string? value) =>
         Regex.Replace((value ?? "").Normalize().ToLowerInvariant().Replace('ё', 'е'), @"[^\p{L}\p{N}]+", " ").Trim();
 

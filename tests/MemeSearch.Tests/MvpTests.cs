@@ -346,5 +346,18 @@ public class MvpTests
         Assert.AreEqual(2, oneWord.Length);
         var byDescription = await store.Find("два объевшихся кота", vector, [Main]);
         Assert.IsTrue(byDescription.Any(hit => hit.Id == post.Post.Id));
+
+        const string partial = "когда смерть приходит";
+        Assert.IsEmpty(await store.Find(partial, null, [Main]));
+        Assert.AreEqual(2, (await store.Find(partial, null, [Main], wide: true)).Length);
+        Assert.AreEqual(2, (await store.Find("когда смерть", null, [Main])).Length);
+
+        var orthogonal = new float[1536];
+        orthogonal[Enumerable.Range(0, orthogonal.Length).First(i => vector[i] == 0 && queryVector[i] == 0)] = 1;
+        Assert.IsEmpty(await store.Find("отпуск", orthogonal, [Main]));
+        Assert.AreEqual(2, (await store.Find("отпуск", orthogonal, [Main], wide: true)).Length);
+        var wideQuote = await store.Find("достойная смерть", queryVector, [Main], wide: true);
+        Assert.AreEqual(2, wideQuote.Length);
+        Assert.AreEqual(post.Post.Id, wideQuote[0].Id);
     }
 }

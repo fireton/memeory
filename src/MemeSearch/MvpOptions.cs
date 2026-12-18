@@ -21,6 +21,22 @@ public static class MvpOptions
         decimal.TryParse(Get("Indexing__MaxEstimatedCostUsd"), System.Globalization.CultureInfo.InvariantCulture, out var budget)
         && budget > 0 ? budget : null;
     public static string Pipeline => $"{OpenAi.PromptVersion}/{Get("OpenAI__VisionModel") ?? "gpt-4.1"}/text-embedding-3-small/v1";
+
+    public static SearchThresholds GetSearchThresholds()
+    {
+        static decimal Read(string key, decimal fallback)
+        {
+            var raw = Get(key);
+            if (raw is null) return fallback;
+            if (decimal.TryParse(raw, System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture, out var value) && value is >= 0 and <= 1)
+                return value;
+            throw new ArgumentException($"{key} must be between 0 and 1");
+        }
+        var defaults = new SearchThresholds();
+        return new(Read("Search__MinLexicalCoverage", defaults.LexicalCoverage),
+            (double)Read("Search__MinCosineSimilarity", (decimal)defaults.CosineSimilarity));
+    }
 }
 
 public readonly record struct Publication(long Chat, int Message)
