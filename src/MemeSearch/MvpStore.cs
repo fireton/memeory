@@ -228,17 +228,12 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         var terms = Search.LexicalTerms(normalized);
         var minimumMatches = wide ? 1 : Math.Max(1, (int)Math.Ceiling(terms.Length * thresholds.LexicalCoverage));
         const string columns = """
-            m.chat_id,m.message_id,m.analysis->>'Description',j.album_file_id,
-            CASE WHEN j.source='export' THEN j.fingerprint END
+            m.chat_id,m.message_id,m.analysis->>'Description' AS description,j.album_file_id,
+            CASE WHEN j.source='export' THEN j.fingerprint END AS export_fingerprint
             """;
         const string source = """
             FROM memeory.memes m JOIN memeory.index_jobs j USING (chat_id,message_id)
             WHERE m.chat_id=ANY($1) AND j.status='Indexed'
-            """;
-        const string lexical = """
-            , strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
-              (SELECT count(*) FROM unnest($3::text[]) word
-               WHERE word=ANY(string_to_array(visible || ' ' || keywords || ' ' || m.caption,' '))) score
             """;
         Dictionary<string, SearchHit> hits = [];
         async Task<(string[] IDs, string[] Exact)> Read(NpgsqlCommand cmd, bool hasExact)
@@ -259,7 +254,24 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         }
 
         var words = await Read(Query($"""
-            SELECT * FROM (SELECT {columns}{lexical} {source}) ranked
+            WITH terms AS MATERIALIZED (
+                SELECT word, plainto_tsquery('pg_catalog.russian', word) AS query
+                FROM unnest($3::text[]) AS word
+            ), documents AS MATERIALIZED (
+                SELECT {columns},
+                    strpos(' ' || visible || ' ', ' ' || $2 || ' ')>0 AS exact,
+                    string_to_array(visible || ' ' || keywords || ' ' || m.caption, ' ') AS raw_words,
+                    to_tsvector('pg_catalog.russian',
+                        concat_ws(' ', visible, keywords, m.caption,
+                            replace(lower(m.analysis->>'Description'), 'ё', 'е'))) AS lexemes
+                {source}
+            ), ranked AS (
+                SELECT chat_id,message_id,description,album_file_id,export_fingerprint,exact,
+                    (SELECT count(*) FROM terms
+                     WHERE word=ANY(documents.raw_words) OR documents.lexemes @@ terms.query) AS score
+                FROM documents
+            )
+            SELECT * FROM ranked
             WHERE exact OR score >= $4 ORDER BY exact DESC,score DESC,chat_id,message_id
             """, channels, normalized, terms, minimumMatches), true);
         if (!wide && normalized.Contains(' ') && words.Exact.Length > 0)

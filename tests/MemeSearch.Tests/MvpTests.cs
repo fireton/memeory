@@ -110,6 +110,7 @@ public class MvpTests
             await VerifyStatsReply(reopened, root);
             await VerifyAlbumReply(reopened, root);
             await VerifyBillingRecovery(reopened, builder.ConnectionString, root);
+            await VerifyDescriptionAndWordForms(reopened);
         }
         finally
         {
@@ -126,6 +127,38 @@ public class MvpTests
             reply(request, stop);
 
         public static HttpResponseMessage Json(object body) => new() { Content = JsonContent.Create(body) };
+    }
+
+    private static async Task VerifyDescriptionAndWordForms(MvpStore store)
+    {
+        const long channel = -1001234567892;
+        var id = new Publication(channel, 279);
+        var analysis = new Analysis(
+            "Человек держит кружку, из которой идёт красноватый дым. Рядом чёрный кот. За окном виден городской пейзаж.",
+            "Я вырву тебе глаз :3", null, [], ["утро", "кот", "угроза", "глаз", "окно", "кружка"], [], "ru");
+        var distractor = analysis with
+        {
+            Description = "Жуткая девушка стоит в коридоре.", VisibleText = null, Keywords = ["девушка"]
+        };
+        async Task Index(Publication publication, Analysis metadata)
+        {
+            await store.Enqueue(new(publication, "main", "telegram", "file", $"photo-{publication.Message}", Pipeline, ""));
+            var job = await store.Claim([channel], Pipeline);
+            Assert.IsNotNull(job);
+            var vector = await new Synthetic().Embed(metadata.Semantic(null));
+            Assert.IsTrue(await store.Complete(job, metadata, vector, "test"));
+        }
+        await Index(id, analysis);
+        await Index(new(channel, 280), distractor);
+
+        foreach (var query in new[] { "девушка с кружкой у окна", "красноватый дым", "кот окно кружка" })
+        {
+            var hits = await store.Find(Search.Normalize(query), null, [channel]);
+            CollectionAssert.AreEqual(new[] { id }, hits.Select(h => h.Id).ToArray(), query);
+        }
+        var exact = await store.Find(Search.Normalize("вырву тебе глаз"), [channel],
+            () => throw new AssertFailedException("Exact OCR phrase should bypass embedding."));
+        CollectionAssert.AreEqual(new[] { id }, exact.Select(h => h.Id).ToArray());
     }
 
     private sealed class BillingClock : TimeProvider
