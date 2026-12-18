@@ -54,8 +54,6 @@ public static class MvpCommand
             api.ReadDailySpend = store.Spend;
             api.SaveUsage = store.AddUsage;
         }
-        var max = int.Parse(MvpOptions.Get("Indexing__MaxImagesPerRun") ?? "30", CultureInfo.InvariantCulture);
-        if (max <= 0) throw new ArgumentException("Invalid indexing limit");
         try
         {
             Dictionary<long, string?> names = [];
@@ -63,7 +61,7 @@ public static class MvpCommand
                 names[id] = (await telegram.Chat(id, stop.Token)).String("username");
             Console.WriteLine($"Telegram connected. Watching {names.Count} channel(s).");
             var bot = new Bot(store, telegram, owner, api, MvpOptions.Pipeline, MvpOptions.Staging,
-                MvpOptions.Indexing, max, names);
+                MvpOptions.Indexing, names);
             await bot.Run(stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

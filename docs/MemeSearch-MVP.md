@@ -258,7 +258,6 @@ MEMEORY_POSTGRES_PASSWORD=...
 Storage__StagingPath=/data/staging
 Indexing__Enabled=false
 Indexing__MaxConcurrency=1
-Indexing__MaxImagesPerRun=30
 Indexing__MaxEstimatedCostUsd=2
 Search__PageSize=5
 ```

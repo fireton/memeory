@@ -5,11 +5,10 @@ using Npgsql;
 namespace MemeSearch;
 
 public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? api,
-    string pipeline, string staging, bool indexing, int maxImages, Dictionary<long, string?> channels)
+    string pipeline, string staging, bool indexing, Dictionary<long, string?> channels)
 {
     private readonly QueryCache cache = new(TimeProvider.System);
     private readonly long[] allowed = channels.Keys.ToArray();
-    private int attempts;
 
     public async Task Run(CancellationToken stop)
     {
@@ -18,7 +17,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         {
             try
             {
-                var indexed = indexing && attempts < maxImages && await IndexNext(stop);
+                var indexed = indexing && await IndexNext(stop);
                 var updates = await telegram.Updates(offset, indexed ? 0 : 10, stop);
                 foreach (var update in updates.EnumerateArray())
                 {
@@ -129,7 +128,8 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
 
     private async Task<bool> IndexNext(CancellationToken stop)
     {
-        if (api is null || await store.Claim(allowed, pipeline) is not { } job) return false;
+        if (api is null || !await api.HasBudget() ||
+            await store.Claim(allowed, pipeline) is not { } job) return false;
         var post = job.Post;
         string? staged = null;
         try
@@ -141,7 +141,6 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 bytes = await Media.ReadFile(staged);
             }
             else bytes = await telegram.Download(post.Locator, stop);
-            attempts++;
             var analysis = await api.Analyze(Media.ForVision(bytes), post.Caption);
             var vector = await api.Embed(analysis.Semantic(post.Caption));
             if (await store.Complete(job, analysis, vector, api.VisionModel) && staged is not null)

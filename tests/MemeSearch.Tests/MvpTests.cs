@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
@@ -90,6 +91,7 @@ public class MvpTests
             Assert.AreEqual(12L, await reopened.Offset());
             Assert.IsNull(await reopened.Claim([Main], Pipeline));
             Assert.AreEqual(1, (await reopened.Find("достойная смерть", null, [Main])).Length);
+            await VerifyQueueStopsOnlyAtBudget(reopened, root);
         }
         finally
         {
@@ -97,6 +99,79 @@ public class MvpTests
             await drop.ExecuteNonQueryAsync();
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private sealed class StubHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop) =>
+            reply(request, stop);
+
+        public static HttpResponseMessage Json(object body) => new() { Content = JsonContent.Create(body) };
+    }
+
+    private static async Task VerifyQueueStopsOnlyAtBudget(MvpStore store, string root)
+    {
+        var staging = Path.Combine(root, "staging");
+        var sample = await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"));
+        for (int n = 1; n <= 34; n++)
+        {
+            var locator = $"buffer-{n}.image";
+            await File.WriteAllBytesAsync(Path.Combine(staging, locator), sample);
+            await store.Enqueue(new(new(Buffer, n), "buffer", "export", locator, locator, Pipeline, ""));
+        }
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        decimal spent = 0;
+        const decimal costPerImage = 0.00000102m;
+        int visionCalls = 0, pauses = 0;
+        using var api = new OpenAi(new StubHttp((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v1/embeddings")
+            {
+                var vector = new float[1536];
+                vector[0] = 1;
+                return Task.FromResult(StubHttp.Json(new
+                {
+                    usage = new { prompt_tokens = 1 },
+                    data = new[] { new { embedding = vector } }
+                }));
+            }
+            visionCalls++;
+            return Task.FromResult(StubHttp.Json(new
+            {
+                usage = new { input_tokens = 1, output_tokens = 0 },
+                output = new[] { new { type = "message", content = new[] { new
+                {
+                    type = "output_text",
+                    text = """{"description":"кот","visible_text":null,"humor":null,"usage_contexts":[],"keywords":[],"text_keywords":[],"language":"ru"}"""
+                } } } }
+            }));
+        }), "test", "fake", 1, 1, 32 * costPerImage);
+        api.ReadDailySpend = () => Task.FromResult(spent);
+        api.SaveUsage = (_, _, cost) => { spent += cost; return Task.CompletedTask; };
+        using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+        {
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            if (body.Number("timeout") > 0)
+            {
+                if (pauses++ == 0)
+                {
+                    Assert.AreEqual(32, visionCalls);
+                    Assert.AreEqual("Indexed: 32\nPending: 2", await store.Stats([Buffer]));
+                    spent = 0;
+                }
+                else stop.Cancel();
+            }
+            return StubHttp.Json(new { ok = true, result = Array.Empty<object>() });
+        }));
+        var bot = new Bot(store, telegram, 42, api, Pipeline, staging, true, new() { [Buffer] = null });
+        try { await bot.Run(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+
+        Assert.AreEqual(2, pauses);
+        Assert.AreEqual(34, visionCalls);
+        Assert.AreEqual("Indexed: 34", await store.Stats([Buffer]));
     }
 
     private static async Task VerifyImport(string connection, string root)

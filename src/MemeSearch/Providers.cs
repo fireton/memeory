@@ -63,9 +63,12 @@ public sealed class OpenAi : IEmbeddingProvider, IVisionAnalyzer, IDisposable
         if (Math.Min(inputRate, outputRate) <= 0 || limit <= 0) throw new ArgumentException();
     }
 
+    public async Task<bool> HasBudget() =>
+        (ReadDailySpend is null ? Cost : await ReadDailySpend()) < limit;
+
     private async Task<JsonElement> Post(string path, object body)
     {
-        if ((ReadDailySpend is null ? Cost : await ReadDailySpend()) >= limit) throw new BudgetExceeded();
+        if (!await HasBudget()) throw new BudgetExceeded();
         using var response = await http.PostAsJsonAsync(path, body);
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
