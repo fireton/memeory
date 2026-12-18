@@ -445,6 +445,8 @@ public class MvpTests
                         {
                             Assert.AreEqual("attach://photo0", payload.RootElement[0].String("media"));
                             Assert.AreEqual("live_file", payload.RootElement[1].String("media"));
+                            Assert.AreEqual("#1", payload.RootElement[0].String("caption"));
+                            Assert.AreEqual("#2", payload.RootElement[1].String("caption"));
                         }
                         var attachment = parts.Single(part => part.Headers.ContentDisposition!.Name == "photo0");
                         CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(root, "sample.png"), token),

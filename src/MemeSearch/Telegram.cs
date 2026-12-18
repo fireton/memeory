@@ -83,7 +83,7 @@ public sealed class Telegram : IDisposable
                 request.Add(new ByteArrayContent(photo.Bytes!), field, photo.FileName!);
                 media = $"attach://{field}";
             }
-            items.Add(new { type = "photo", media });
+            items.Add(new { type = "photo", media, caption = FormattableString.Invariant($"#{i + 1}") });
         }
         request.Add(new StringContent(owner.ToString(CultureInfo.InvariantCulture)), "chat_id");
         request.Add(new StringContent(JsonSerializer.Serialize(items)), "media");
