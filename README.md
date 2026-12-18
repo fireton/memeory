@@ -4,6 +4,8 @@
 
 ## Настройка MVP
 
+Для самостоятельного запуска на сервере используй [пошаговую инструкцию деплоя](docs/deploy-vps.md).
+
 1. Создай бота через `@BotFather` и добавь его в основной канал. Для буферного канала повтори настройку. Боту нужен доступ к публикациям и обновлениям. Если Telegram требует роль администратора, отключи права на публикацию, редактирование и удаление постов.
 2. Скопируй `.env.example` в `.env`. Сгенерируй пароль PostgreSQL командой `openssl rand -hex 32` и запиши его в `MEMEORY_POSTGRES_PASSWORD`. Compose создаст отдельную базу `memeory` в контейнере PostgreSQL с pgvector. Порт базы доступен только внутри сети проекта. Сохрани пароль вместе с настройками. PostgreSQL применяет его при первом создании тома, поэтому изменение `.env` позже не меняет пароль существующей роли.
 3. Заполни `Telegram__BotToken`, `Telegram__AllowedUserId` (числовой ID владельца), `Telegram__MainChannelId` и при необходимости `Telegram__BufferChannelId` (ID вида `-100…`). Создай `.local/exports/` или укажи абсолютный каталог в `MEMEORY_EXPORT_DIR`. Он монтируется в контейнер только для чтения.
@@ -18,11 +20,13 @@ Compose ждёт готовности PostgreSQL и завершения миг�
 
 ### Импорт и проверка
 
-Экспортируй конкретный канал в Telegram Desktop с изображениями и форматом JSON. Положи каталог с `result.json` и медиа в каталог экспорта. Замени пример ID ниже своим. Для буферного канала укажи `--scope buffer`.
+В Telegram Desktop открой канал и выбери `⋯` → **«Экспорт истории чата»**. Выбери JSON и фотографии. Telegram сам скачает картинки. Перенеси всю получившуюся папку на VPS, сохраняя структуру. [Подробные шаги и пример копирования](docs/deploy-vps.md#5-импортировать-историю)
+
+Если папка называется `ChatExport_2026-12-18`, путь в контейнере будет `/import/ChatExport_2026-12-18/result.json`. Подставь своё имя папки и ID канала. Для буферного канала укажи `--scope buffer`.
 
 ```sh
-docker compose -f compose.mvp.yaml run --rm app import --export /import/result.json --channel-id -1001234567890 --scope main --dry-run
-docker compose -f compose.mvp.yaml run --rm app import --export /import/result.json --channel-id -1001234567890 --scope main
+docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main --dry-run
+docker compose -f compose.mvp.yaml run --rm app import --export /import/ChatExport_2026-12-18/result.json --channel-id -1001234567890 --scope main
 ```
 
 Первый вызов проверяет архив и ничего не записывает. Второй ставит задания в очередь. Импорт фиксирует ID исходного канала даже у пересланных постов. Уже обработанные файлы той же версии пропускаются. Успешно проиндексированные копии в staging удаляются. Неудачные и вытесненные обновлением копии могут остаться до ручной очистки. Перед очисткой останови бота и сверяй файлы с активными заданиями в `memeory.index_jobs`.
