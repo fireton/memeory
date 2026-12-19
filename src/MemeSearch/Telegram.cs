@@ -162,7 +162,7 @@ public static class BotText
         /wide запрос — широкий поиск, до 10 результатов
         /score запрос — оценка совпадения в ответ на найденный мем
         /stats — очередь и расход за сутки
-        /remove — убрать картинку из поиска. Ответь на картинку, а для альбома укажи номер, например /remove #1.
+        /remove — убрать картинку из поиска. Ответь на одиночную картинку или укажи номер в последнем альбоме, например /remove #1.
         /reindex ссылка — повторно обработать пост
         """;
     public const string NoResults = "Ничего не найдено.";
@@ -173,7 +173,7 @@ public static class BotText
     public const string ScoreUnknownReply = "Эта картинка не связана с выдачей бота. Пришли /score <ссылка на исходный пост> запрос.";
     public const string ScoreAlbumUsage = "Укажи позицию картинки в альбоме. Например: /score #3 девушка с кружкой.";
     public const string AlbumPositionMissing = "В этом альбоме нет картинки с таким номером.";
-    public const string ScoreLatestAlbumMissing = "В последнем альбоме нет такого номера. Сначала получи альбом через поиск.";
+    public const string LatestAlbumPositionMissing = "В последнем альбоме нет такого номера. Сначала получи альбом через поиск.";
     public const string ScoreOutsideScope = "Этот пост вне текущей области поиска. Сначала выбери канал через /scope.";
     public const string ScoreUnavailable = "Не удалось получить эмбеддинг запроса для расчёта сходства.";
     public const string ScoreAmbiguous = "Такой ID есть в обоих каналах. Сначала выбери канал через /scope.";
@@ -183,7 +183,7 @@ public static class BotText
     public const string InvalidScope = "Доступные варианты: main, buffer, all. Буферный канал нужно настроить отдельно.";
     public const string InvalidLink = "Нужна ссылка на пост из настроенного канала.";
     public const string ScopeSet = "Область поиска: ";
-    public const string RemoveUsage = "Ответь на картинку командой /remove, на альбом — командой /remove #1, или пришли /remove <ссылка на пост>.";
+    public const string RemoveUsage = "Ответь на одиночную картинку командой /remove, напиши /remove #1 для первого мема последнего альбома или пришли /remove <ссылка на пост>.";
     public const string RemoveUnknownReply = "Не нашёл исходный пост для этой картинки в настроенных каналах. Повтори поиск и ответь на результат.";
     public const string RemoveAlbumUsage = "Укажи номер картинки в альбоме, например /remove #1.";
     public const string ConfirmRemove = "Убрать этот мем из поиска?";

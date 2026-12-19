@@ -171,43 +171,13 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             preview = id;
         else
         {
-            if (replyTo is <= 0 or > int.MaxValue || (argument.Length > 0 && !argument.StartsWith('#')))
+            var (result, error) = await RemovalFromResult(argument, replyTo);
+            if (result is null || !channels.ContainsKey(result.Source.Chat))
             {
-                await telegram.Send(owner, BotText.RemoveUsage, stop);
-                return;
-            }
-            var replyId = (int)replyTo;
-            var result = await store.Delivered(owner, replyId);
-            if (result is null)
-            {
-                await telegram.Send(owner, BotText.RemoveUnknownReply, stop);
-                return;
-            }
-            if (result.AlbumId is not null)
-            {
-                if (!TryAlbumNumber(argument, out var position))
-                {
-                    await telegram.Send(owner, BotText.RemoveAlbumUsage, stop);
-                    return;
-                }
-                result = await store.Delivered(owner, replyId, position);
-                if (result is null)
-                {
-                    await telegram.Send(owner, BotText.AlbumPositionMissing, stop);
-                    return;
-                }
-            }
-            else if (argument.Length > 0)
-            {
-                await telegram.Send(owner, BotText.RemoveUsage, stop);
+                await telegram.Send(owner, result is null ? error! : BotText.RemoveUnknownReply, stop);
                 return;
             }
             id = result.Source;
-            if (!channels.ContainsKey(id.Chat))
-            {
-                await telegram.Send(owner, BotText.RemoveUnknownReply, stop);
-                return;
-            }
             preview = new(owner, result.ReturnedId);
         }
 
@@ -220,13 +190,28 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         try { prompt = await telegram.Copy(owner, preview, stop, BotText.ConfirmRemove, keyboard); }
         catch (TelegramError error) when (error.Code is 400 or 403)
         {
-            prompt = await telegram.Send(owner, BotText.ConfirmRemove, stop, keyboard);
+            prompt = await telegram.Send(owner, $"{BotText.ConfirmRemove}\n{id.Link(channels[id.Chat])}", stop, keyboard);
         }
         var now = DateTimeOffset.UtcNow;
         foreach (var expired in pendingRemovals.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
             pendingRemovals.Remove(expired);
         var promptId = prompt.Number("message_id");
         if (promptId > 0) pendingRemovals[promptId] = (id, now.AddMinutes(5));
+    }
+
+    private async Task<(DeliveredResult? Result, string? Error)> RemovalFromResult(string argument, long replyTo)
+    {
+        var hasPosition = TryAlbumNumber(argument, out var position);
+        if (replyTo == 0 && hasPosition)
+            return (await store.LatestAlbumResult(owner, position), BotText.LatestAlbumPositionMissing);
+        if (replyTo is <= 0 or > int.MaxValue || (argument.Length > 0 && !argument.StartsWith('#')))
+            return (null, BotText.RemoveUsage);
+
+        var result = await store.Delivered(owner, (int)replyTo);
+        if (result is null) return (null, BotText.RemoveUnknownReply);
+        if (result.AlbumId is null) return argument.Length == 0 ? (result, null) : (null, BotText.RemoveUsage);
+        if (!hasPosition) return (null, BotText.RemoveAlbumUsage);
+        return (await store.Delivered(owner, (int)replyTo, position), BotText.AlbumPositionMissing);
     }
 
     private async Task ResolveRemoval(JsonElement callback, CancellationToken stop)
@@ -282,8 +267,8 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
             if (parts[0].StartsWith('#'))
             {
                 if (!TryAlbumNumber(parts[0], out var index)) return BotText.ScoreAlbumUsage;
-                source = await store.LatestAlbumSource(owner, index);
-                if (source is null) return BotText.ScoreLatestAlbumMissing;
+                source = (await store.LatestAlbumResult(owner, index))?.Source;
+                if (source is null) return BotText.LatestAlbumPositionMissing;
                 messageId = source.Value.Message;
             }
             else if (Publication.TryParse(parts[0], channels, out var linked))

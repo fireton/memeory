@@ -303,17 +303,19 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             row.IsDBNull(3) ? null : row.GetInt32(3), row.IsDBNull(4) ? null : row.GetInt32(4));
     }
 
-    public async Task<Publication?> LatestAlbumSource(long owner, int position)
+    public async Task<DeliveredResult?> LatestAlbumResult(long owner, int position)
     {
         await using var cmd = Query("""
-            SELECT chat_id,message_id
+            SELECT returned_id,chat_id,message_id,album_id,album_position
             FROM memeory.delivered_results
             WHERE owner_id=$1 AND album_position=$2 AND album_id=(
                 SELECT max(album_id) FROM memeory.delivered_results WHERE owner_id=$1
             )
             """, owner, position);
         await using var row = await cmd.ExecuteReaderAsync();
-        return await row.ReadAsync() ? new Publication(row.GetInt64(0), row.GetInt32(1)) : null;
+        return await row.ReadAsync()
+            ? new(row.GetInt32(0), new(row.GetInt64(1), row.GetInt32(2)), row.GetInt32(3), row.GetInt32(4))
+            : null;
     }
 
     public async Task<SemanticPosition[]> SemanticPositions(int messageId, float[] embedding, long[] channels)

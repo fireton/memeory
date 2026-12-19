@@ -479,7 +479,7 @@ public class MvpTests
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 501, 1))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 502, 2))?.Source);
         Assert.AreEqual(new Publication(Main, 23), (await store.Delivered(42, 501, 2))?.Source);
-        Assert.AreEqual(new Publication(Main, 23), await store.LatestAlbumSource(42, 2));
+        Assert.AreEqual(new Publication(Main, 23), (await store.LatestAlbumResult(42, 2))?.Source);
         Assert.AreEqual(new Publication(Main, 17), (await store.Delivered(42, 511))?.Source);
         Assert.IsNull(await store.Delivered(43, 501));
     }
@@ -537,9 +537,9 @@ public class MvpTests
                         case 0:
                             Assert.IsTrue(body.GetProperty("allowed_updates").EnumerateArray().Any(x => x.GetString() == "callback_query"));
                             return StubHttp.Json(new { ok = true, result = new[] {
-                                Command(800, "/remove #1"), Command(801, "/remove", 801), Command(802, "/remove #3", 801),
+                                Command(799, "/remove #1", 999), Command(800, "/remove #3"), Command(801, "/remove", 801), Command(802, "/remove #3", 801),
                                 Command(803, "/remove #1", 801), Command(804, "/remove", 802),
-                                Command(805, "/remove #1", 900), Command(806, "/remove https://t.me/c/1234567887/5") } });
+                                Command(805, "/remove #1"), Command(806, "/remove https://t.me/c/1234567887/5") } });
                         case 1:
                             CollectionAssert.AreEqual(postIds, await SearchResults());
                             return StubHttp.Json(new { ok = true, result = new[] { Button(807, 950, user: 43),
@@ -574,8 +574,9 @@ public class MvpTests
         try { await bot.Run(stop.Token); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         CollectionAssert.AreEqual(new (long, long)[] { (42, 800), (42, 802), (42, 900), (channel, 5) }, previews.ToArray());
-        CollectionAssert.AreEqual(new[] { BotText.RemoveUsage, BotText.RemoveAlbumUsage, BotText.AlbumPositionMissing,
-            BotText.ConfirmRemove, BotText.Removed, BotText.RemoveExpired, BotText.Removed, BotText.RemoveCanceled,
+        CollectionAssert.AreEqual(new[] { BotText.RemoveUnknownReply, BotText.LatestAlbumPositionMissing, BotText.RemoveAlbumUsage,
+            BotText.AlbumPositionMissing, $"{BotText.ConfirmRemove}\nhttps://t.me/c/1234567887/5",
+            BotText.Removed, BotText.RemoveExpired, BotText.Removed, BotText.RemoveCanceled,
             BotText.Removed }, replies.ToArray());
         CollectionAssert.AreEqual(new[] { 2, 4 }, await SearchResults());
     }

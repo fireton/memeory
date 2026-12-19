@@ -57,7 +57,7 @@ flowchart LR
 - `/scope main|buffer|all` selects the search scope. The default is `main`. Explain when the buffer is disabled.
 - `/stats` reports indexed, pending, and failed posts and the last successful update.
 - `/reindex <message_link>` reindexes a known post using its saved Telegram file ID. Use the application's `reindex` command for an archived post.
-- `/remove` selects a single result by reply. `/remove #N` selects an image in the album being replied to, and `/remove <message_link>` selects by original post link. The bot previews the selected image when available and asks the owner to confirm or cancel. The confirmation is bound to one post and valid for five minutes or until restart. Confirming removes the record from search and leaves the original in the channel.
+- `/remove` selects a single result by reply. `/remove #N` selects an image in the latest album or the specific album being replied to, and `/remove <message_link>` selects by original post link. The bot previews the selected image when available and asks the owner to confirm or cancel. The confirmation is bound to one post and valid for five minutes or until restart. Confirming removes the record from search and leaves the original in the channel.
 
 Accept commands and queries only from `AllowedUserId` in a private chat. Keep content and internal data private, and index posts only from authorized channels.
 
