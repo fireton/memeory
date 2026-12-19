@@ -4,11 +4,11 @@
 
 Memeory is a personal Telegram bot for finding memes in your own channel. Use it when you remember an image or a line of text but have lost the original post, or when you need a meme to reply to someone.
 
-Send the bot a private message. Here are some example queries in Russian:
+Send the bot a private message to search.
 
-- `девушка с кружкой у окна` finds an image by what's in it (a girl with a mug by a window).
-- `"хотфикс"` looks for the word “hotfix” in text recognized on images.
-- `когда исправил один баг и появилось ещё три` finds a reaction for when fixing one bug creates three more.
+- `girl with a mug by the window` searches by what's in the image.
+- `"hotfix"` looks for that exact word in the text on the image.
+- `when you fix one bug and three more appear` searches for a meme that fits the situation.
 
 The bot sends matching images you can forward to another chat. It groups multiple results into an album when the files are available.
 
@@ -64,12 +64,12 @@ Send a query to the bot in a private chat.
 
 | Query | What it does |
 | --- | --- |
-| `хотфикс` | Searches by words and meaning. |
-| `«хотфикс»` or `"хотфикс"` | Looks for the word in text recognized on images. |
-| `«я вырву тебе глаз»` | Looks for the entire sequence of words in the recognized text. |
-| `/wide хотфикс` | Shows up to ten candidates in the current scope without applying relevance thresholds. |
+| `hotfix` | Searches by words and meaning. |
+| `"hotfix"` | Looks for that exact word in text recognized on images. |
+| `"you are john"` | Looks for the entire sequence of words in the recognized text. |
+| `/wide hotfix` | Shows up to ten candidates in the current scope without applying relevance thresholds. |
 
-For an exact phrase, enclose the **whole query** in quotes. Search normalizes case, whitespace, and punctuation. The bot reports when the phrase is absent from recognized text. This search uses no query embedding.
+For an exact phrase, type the words as they appear on the image and enclose the **whole query** in quotes. Search normalizes case, whitespace, and punctuation. The bot reports when the phrase is absent from recognized text. This search uses no query embedding.
 
 A regular search returns up to five images. It matches words and Russian inflections in the recognized text, keywords, original caption, and scene description. Keyword matches must cover at least 60% of the significant query terms. Semantic matches need a cosine similarity of at least 0.35. Set the thresholds with `Search__MinLexicalCoverage` and `Search__MinCosineSimilarity`. If an unquoted multiword query appears verbatim in the normalized image text, the bot returns those exact matches.
 
