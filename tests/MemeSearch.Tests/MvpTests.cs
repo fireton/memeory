@@ -527,6 +527,8 @@ public class MvpTests
         using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
         {
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            if (body.TryGetProperty("reply_markup", out var markup) && markup.ValueKind != JsonValueKind.Object)
+                return StubHttp.Json(new { ok = false, error_code = 400, description = "Object expected as reply markup" });
             switch (request.RequestUri!.Segments[^1])
             {
                 case "getUpdates":

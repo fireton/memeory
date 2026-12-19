@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace MemeSearch;
@@ -16,6 +17,11 @@ public record AlbumPhoto(string? FileId, byte[]? Bytes = null, string? FileName 
 
 public sealed class Telegram : IDisposable
 {
+    private static readonly JsonSerializerOptions RequestJson = new(JsonSerializerDefaults.Web)
+    {
+        // Optional Bot API parameters such as reply_markup must be omitted when absent.
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
     private readonly HttpClient http;
     private readonly string botPath;
     private readonly long botId;
@@ -38,7 +44,7 @@ public sealed class Telegram : IDisposable
         var endpoint = new Uri(http.BaseAddress!, $"/{botPath}/{method}");
         using var response = body is HttpContent content
             ? await http.PostAsync(endpoint, content, stop)
-            : await http.PostAsJsonAsync(endpoint, body, stop);
+            : await http.PostAsJsonAsync(endpoint, body, RequestJson, stop);
         if (response.StatusCode >= HttpStatusCode.InternalServerError)
             throw new TelegramError((int)response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>(stop);
