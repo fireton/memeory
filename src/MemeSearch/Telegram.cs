@@ -48,7 +48,7 @@ public sealed class Telegram : IDisposable
     }
 
     public Task<JsonElement> Updates(long offset, int timeout, CancellationToken stop) => Call("getUpdates",
-        new { offset, timeout, allowed_updates = new[] { "message", "channel_post", "edited_channel_post" } }, stop);
+        new { offset, timeout, allowed_updates = new[] { "message", "channel_post", "edited_channel_post", "callback_query" } }, stop);
 
     public Task<JsonElement> Chat(long channel, CancellationToken stop) => Call("getChat", new { chat_id = channel }, stop);
 
@@ -60,14 +60,21 @@ public sealed class Telegram : IDisposable
         return member.String("status") is "administrator" or "creator" or "member";
     }
 
-    public Task<JsonElement> Send(long chat, string text, CancellationToken stop) => Call("sendMessage",
-        new { chat_id = chat, text, link_preview_options = new { is_disabled = true } }, stop);
+    public Task<JsonElement> Send(long chat, string text, CancellationToken stop, object? replyMarkup = null) => Call("sendMessage",
+        new { chat_id = chat, text, link_preview_options = new { is_disabled = true }, reply_markup = replyMarkup }, stop);
 
-    public Task<JsonElement> Copy(long owner, Publication id, CancellationToken stop) =>
+    public Task<JsonElement> Copy(long owner, Publication id, CancellationToken stop, string caption = "", object? replyMarkup = null) =>
         Call("copyMessage", new
         {
-            chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption = ""
+            chat_id = owner, from_chat_id = id.Chat, message_id = id.Message, caption, reply_markup = replyMarkup
         }, stop);
+
+    public Task<JsonElement> AnswerCallback(string id, string text, CancellationToken stop) =>
+        Call("answerCallbackQuery", new { callback_query_id = id, text }, stop);
+
+    public Task<JsonElement> ClearButtons(long chat, long message, CancellationToken stop) =>
+        Call("editMessageReplyMarkup", new { chat_id = chat, message_id = message,
+            reply_markup = new { inline_keyboard = Array.Empty<object[]>() } }, stop);
 
     public async Task<JsonElement> SendAlbum(long owner, IReadOnlyList<AlbumPhoto> photos, CancellationToken stop)
     {
@@ -149,7 +156,7 @@ public static class BotText
         /wide запрос — широкий поиск, до 10 результатов
         /score запрос — оценка совпадения в ответ на найденный мем
         /stats — очередь и расход за сутки
-        /remove ссылка — убрать пост из поиска
+        /remove — убрать картинку из поиска. Ответь на картинку, а для альбома укажи номер, например /remove #1.
         /reindex ссылка — повторно обработать пост
         """;
     public const string NoResults = "Ничего не найдено.";
@@ -159,7 +166,7 @@ public static class BotText
     public const string ScoreUsage = "Ответь на картинку командой /score запрос или пришли /score <ссылка на пост> запрос.";
     public const string ScoreUnknownReply = "Эта картинка не связана с выдачей бота. Пришли /score <ссылка на исходный пост> запрос.";
     public const string ScoreAlbumUsage = "Укажи позицию картинки в альбоме. Например: /score #3 девушка с кружкой.";
-    public const string ScoreAlbumMissing = "В этом альбоме нет картинки с таким номером.";
+    public const string AlbumPositionMissing = "В этом альбоме нет картинки с таким номером.";
     public const string ScoreLatestAlbumMissing = "В последнем альбоме нет такого номера. Сначала получи альбом через поиск.";
     public const string ScoreOutsideScope = "Этот пост вне текущей области поиска. Сначала выбери канал через /scope.";
     public const string ScoreUnavailable = "Не удалось получить эмбеддинг запроса для расчёта сходства.";
@@ -170,6 +177,14 @@ public static class BotText
     public const string InvalidScope = "Доступные варианты: main, buffer, all. Буферный канал нужно настроить отдельно.";
     public const string InvalidLink = "Нужна ссылка на пост из настроенного канала.";
     public const string ScopeSet = "Область поиска: ";
+    public const string RemoveUsage = "Ответь на картинку командой /remove, на альбом — командой /remove #1, или пришли /remove <ссылка на пост>.";
+    public const string RemoveUnknownReply = "Не нашёл исходный пост для этой картинки в настроенных каналах. Повтори поиск и ответь на результат.";
+    public const string RemoveAlbumUsage = "Укажи номер картинки в альбоме, например /remove #1.";
+    public const string ConfirmRemove = "Убрать этот мем из поиска?";
+    public const string ConfirmRemoveButton = "Убрать из поиска";
+    public const string CancelButton = "Отмена";
+    public const string RemoveCanceled = "Удаление отменено.";
+    public const string RemoveExpired = "Подтверждение больше не действует. Отправь команду /remove ещё раз.";
     public const string Removed = "Убрал из поиска.";
     public const string Queued = "Поставил в очередь.";
     public const string Unknown = "Пост не найден в индексе.";

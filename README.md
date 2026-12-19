@@ -105,7 +105,8 @@ The bot groups results in an album if the files are available and the channel al
 
 - `/score #3 query` checks the third image in the most recent album. For an earlier album, send the command as a reply to it. For a single image, reply with `/score query`. The bot shows the indexed description, similarity, matching words, and rank. You can also specify the original post link or its numeric ID.
 - `/scope main|buffer|all` sets the search scope. `/stats` shows indexing progress and spending.
-- `/remove link` removes a meme from search. `/reindex link` queues a post with a saved Telegram file ID. To refresh an archived meme, [reindex it from the command line](#reindex-one-meme).
+- To remove a meme from search, reply to a single result with `/remove` or to an album with `/remove #1` to select its first image. You can also use `/remove link`. The bot shows the selected image when available and asks for confirmation. Confirm within five minutes.
+- `/reindex link` queues a post with a saved Telegram file ID. To refresh an archived meme, [reindex it from the command line](#reindex-one-meme).
 
 ## Maintenance
 

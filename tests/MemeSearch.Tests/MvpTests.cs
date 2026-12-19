@@ -114,6 +114,7 @@ public class MvpTests
             await VerifyBillingRecovery(reopened, builder.ConnectionString, root);
             await VerifyDescriptionAndWordForms(reopened);
             await VerifySingleResultGap(reopened);
+            await VerifyRemovalConfirmation(reopened);
         }
         finally
         {
@@ -488,6 +489,93 @@ public class MvpTests
     {
         Assert.AreEqual("Расход сегодня (UTC): 2,01 $\nОстаток: 0,00 $ из 2,00 $",
             BotText.DailyBudget(2.01m, 2m));
+    }
+
+    private static async Task VerifyRemovalConfirmation(MvpStore store)
+    {
+        const long channel = -1001234567887;
+        int[] postIds = [1, 2, 3, 4, 5];
+        foreach (var postId in postIds)
+        {
+            await store.Enqueue(new(new(channel, postId), "main", "telegram", "file", "hash", Pipeline, ""));
+            var job = await store.Claim([channel], Pipeline);
+            Assert.IsNotNull(job);
+            var vector = new float[1536];
+            vector[0] = 1;
+            Assert.IsTrue(await store.Complete(job, new Analysis("", "удаление результата", null, [], [], [], "ru"), vector, "test"));
+        }
+        await store.SaveDelivered(42, [new(800, new(channel, 1), 800, 1), new(801, new(channel, 2), 800, 2),
+            new(802, new(channel, 3)), new(900, new(channel, 4), 900, 1), new(901, new(channel, 2), 900, 2)]);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        List<string> replies = [];
+        List<(long Chat, long Message)> previews = [];
+        var polls = 0;
+        async Task<int[]> SearchResults() => (await store.FindQuoted("удаление результата", [channel]))
+            .Select(hit => hit.Id.Message).ToArray();
+        var chat = new { id = 42, type = "private" };
+        var from = new { id = 42 };
+        object Command(int id, string text, int replyTo = 0) => new
+        {
+            update_id = id, message = new { text, chat, from, reply_to_message = new { message_id = replyTo } }
+        };
+        object Button(int id, long message, string data = "remove:confirm", int user = 42) => new
+        {
+            update_id = id, callback_query = new { id = id.ToString(), data, from = new { id = user },
+                message = new { chat, message_id = message } }
+        };
+        using var telegram = new Telegram("123:fake", new StubHttp(async (request, token) =>
+        {
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            switch (request.RequestUri!.Segments[^1])
+            {
+                case "getUpdates":
+                    switch (polls++)
+                    {
+                        case 0:
+                            Assert.IsTrue(body.GetProperty("allowed_updates").EnumerateArray().Any(x => x.GetString() == "callback_query"));
+                            return StubHttp.Json(new { ok = true, result = new[] {
+                                Command(800, "/remove #1"), Command(801, "/remove", 801), Command(802, "/remove #3", 801),
+                                Command(803, "/remove #1", 801), Command(804, "/remove", 802),
+                                Command(805, "/remove #1", 900), Command(806, "/remove https://t.me/c/1234567887/5") } });
+                        case 1:
+                            CollectionAssert.AreEqual(postIds, await SearchResults());
+                            return StubHttp.Json(new { ok = true, result = new[] { Button(807, 950, user: 43),
+                                Button(808, 950), Button(809, 950), Button(810, 951), Button(811, 952, "remove:cancel"),
+                                Button(812, 960) } });
+                        default:
+                            stop.Cancel();
+                            return StubHttp.Json(new { ok = true, result = Array.Empty<object>() });
+                    }
+                case "copyMessage":
+                    Assert.AreEqual(BotText.ConfirmRemove, body.String("caption"));
+                    var buttons = body.GetProperty("reply_markup").GetProperty("inline_keyboard")[0];
+                    Assert.AreEqual("remove:confirm", buttons[0].String("callback_data"));
+                    Assert.AreEqual("remove:cancel", buttons[1].String("callback_data"));
+                    previews.Add((body.Number("from_chat_id"), body.Number("message_id")));
+                    if (body.Number("from_chat_id") == channel)
+                        return StubHttp.Json(new { ok = false, error_code = 400 });
+                    return StubHttp.Json(new { ok = true, result = new { message_id = 949 + previews.Count } });
+                case "sendMessage":
+                    replies.Add(body.String("text")!);
+                    return StubHttp.Json(new { ok = true, result = new { message_id = 960 } });
+                case "answerCallbackQuery":
+                    replies.Add(body.String("text")!);
+                    return StubHttp.Json(new { ok = true, result = true });
+                case "editMessageReplyMarkup":
+                    return StubHttp.Json(new { ok = true, result = true });
+                default:
+                    throw new AssertFailedException("Unexpected Telegram endpoint");
+            }
+        }));
+        var bot = new Bot(store, telegram, 42, null, Pipeline, "", false, new() { [channel] = null });
+        try { await bot.Run(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        CollectionAssert.AreEqual(new (long, long)[] { (42, 800), (42, 802), (42, 900), (channel, 5) }, previews.ToArray());
+        CollectionAssert.AreEqual(new[] { BotText.RemoveUsage, BotText.RemoveAlbumUsage, BotText.AlbumPositionMissing,
+            BotText.ConfirmRemove, BotText.Removed, BotText.RemoveExpired, BotText.Removed, BotText.RemoveCanceled,
+            BotText.Removed }, replies.ToArray());
+        CollectionAssert.AreEqual(new[] { 2, 4 }, await SearchResults());
     }
 
     private static async Task VerifySingleResultGap(MvpStore store)

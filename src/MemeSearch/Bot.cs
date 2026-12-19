@@ -9,8 +9,11 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
     string pipeline, string staging, bool indexing, Dictionary<long, string?> channels,
     string? exportRoot = null, SearchThresholds? thresholds = null)
 {
+    private const string ConfirmRemoval = "remove:confirm";
+    private const string CancelRemoval = "remove:cancel";
     private readonly QueryCache cache = new(TimeProvider.System);
     private readonly long[] allowed = channels.Keys.ToArray();
+    private readonly Dictionary<long, (Publication Id, DateTimeOffset Expires)> pendingRemovals = [];
 
     public async Task Run(CancellationToken stop)
     {
@@ -54,13 +57,17 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         }
 
         var message = update.Field("message");
-        if (Telegram.FromOwner(message, owner) && message.String("text") is { } query)
+        var callback = update.Field("callback_query");
+        try
         {
-            try { await Handle(query.Trim(), message.Field("reply_to_message").Number("message_id"), stop); }
-            catch (TelegramError error) when (error.Code is 400 or 403)
-            {
-                Console.Error.WriteLine($"Telegram could not present result: {error.Code}");
-            }
+            if (Telegram.FromOwner(message, owner) && message.String("text") is { } query)
+                await Handle(query.Trim(), message.Field("reply_to_message").Number("message_id"), stop);
+            else if (callback.ValueKind == JsonValueKind.Object)
+                await ResolveRemoval(callback, stop);
+        }
+        catch (TelegramError error) when (error.Code is 400 or 403)
+        {
+            Console.Error.WriteLine($"Telegram could not present result: {error.Code}");
         }
         await store.Enqueue(null, offset);
     }
@@ -100,11 +107,11 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 }
                 return;
             case "/remove":
+                await RequestRemoval(argument, replyTo, stop);
+                return;
             case "/reindex":
                 if (!Publication.TryParse(argument, channels, out var id))
                     await Reply(BotText.InvalidLink);
-                else if (command == "/remove")
-                    await Reply(await store.Remove(id) ? BotText.Removed : BotText.Unknown);
                 else
                     await Reply(await store.Reindex(id, pipeline) ? BotText.Queued : BotText.Reimport);
                 return;
@@ -157,14 +164,98 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         return scope == "all" ? allowed : allowed.Where(id => MvpOptions.Scope(id) == scope).ToArray();
     }
 
-    private async Task<string> Score(string argument, long replyTo)
+    private async Task RequestRemoval(string argument, long replyTo, CancellationToken stop)
     {
-        static bool TryAlbumNumber(string text, out int number)
+        Publication preview;
+        if (Publication.TryParse(argument, channels, out var id))
+            preview = id;
+        else
         {
-            number = 0;
-            return text.StartsWith('#') && int.TryParse(text.AsSpan(1), out number) && number is >= 1 and <= 10;
+            if (replyTo is <= 0 or > int.MaxValue || (argument.Length > 0 && !argument.StartsWith('#')))
+            {
+                await telegram.Send(owner, BotText.RemoveUsage, stop);
+                return;
+            }
+            var replyId = (int)replyTo;
+            var result = await store.Delivered(owner, replyId);
+            if (result is null)
+            {
+                await telegram.Send(owner, BotText.RemoveUnknownReply, stop);
+                return;
+            }
+            if (result.AlbumId is not null)
+            {
+                if (!TryAlbumNumber(argument, out var position))
+                {
+                    await telegram.Send(owner, BotText.RemoveAlbumUsage, stop);
+                    return;
+                }
+                result = await store.Delivered(owner, replyId, position);
+                if (result is null)
+                {
+                    await telegram.Send(owner, BotText.AlbumPositionMissing, stop);
+                    return;
+                }
+            }
+            else if (argument.Length > 0)
+            {
+                await telegram.Send(owner, BotText.RemoveUsage, stop);
+                return;
+            }
+            id = result.Source;
+            if (!channels.ContainsKey(id.Chat))
+            {
+                await telegram.Send(owner, BotText.RemoveUnknownReply, stop);
+                return;
+            }
+            preview = new(owner, result.ReturnedId);
         }
 
+        var keyboard = new { inline_keyboard = new[] { new[]
+        {
+            new { text = BotText.ConfirmRemoveButton, callback_data = ConfirmRemoval },
+            new { text = BotText.CancelButton, callback_data = CancelRemoval }
+        } } };
+        JsonElement prompt;
+        try { prompt = await telegram.Copy(owner, preview, stop, BotText.ConfirmRemove, keyboard); }
+        catch (TelegramError error) when (error.Code is 400 or 403)
+        {
+            prompt = await telegram.Send(owner, BotText.ConfirmRemove, stop, keyboard);
+        }
+        var now = DateTimeOffset.UtcNow;
+        foreach (var expired in pendingRemovals.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
+            pendingRemovals.Remove(expired);
+        var promptId = prompt.Number("message_id");
+        if (promptId > 0) pendingRemovals[promptId] = (id, now.AddMinutes(5));
+    }
+
+    private async Task ResolveRemoval(JsonElement callback, CancellationToken stop)
+    {
+        var message = callback.Field("message");
+        var chat = message.Field("chat");
+        var action = callback.String("data");
+        if (callback.Field("from").Number("id") != owner || chat.Number("id") != owner || chat.String("type") != "private" ||
+            callback.String("id") is not { Length: > 0 } callbackId || action is not (ConfirmRemoval or CancelRemoval))
+            return;
+
+        var messageId = message.Number("message_id");
+        var reply = BotText.RemoveExpired;
+        if (pendingRemovals.TryGetValue(messageId, out var pending) && pending.Expires > DateTimeOffset.UtcNow)
+            reply = action == CancelRemoval ? BotText.RemoveCanceled
+                : await store.Remove(pending.Id) ? BotText.Removed : BotText.Unknown;
+        pendingRemovals.Remove(messageId);
+        await telegram.AnswerCallback(callbackId, reply, stop);
+        await telegram.ClearButtons(owner, messageId, stop);
+    }
+
+    private static bool TryAlbumNumber(string text, out int number)
+    {
+        number = 0;
+        return text.StartsWith('#') && int.TryParse(text.AsSpan(1), out number) && number is >= 1 and <= 10;
+    }
+
+    private async Task<string> Score(string argument, long replyTo)
+    {
         var parts = argument.Split(' ', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var query = argument;
         Publication? source = null;
@@ -178,7 +269,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 if (parts.Length != 2 || !TryAlbumNumber(parts[0], out var index))
                     return BotText.ScoreAlbumUsage;
                 result = await store.Delivered(owner, (int)replyTo, index);
-                if (result is null) return BotText.ScoreAlbumMissing;
+                if (result is null) return BotText.AlbumPositionMissing;
                 query = parts[1];
             }
             source = result.Source;
