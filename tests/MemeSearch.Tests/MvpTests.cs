@@ -113,6 +113,7 @@ public class MvpTests
             await VerifyAlbumReply(reopened, root);
             await VerifyBillingRecovery(reopened, builder.ConnectionString, root);
             await VerifyDescriptionAndWordForms(reopened);
+            await VerifySingleResultGap(reopened);
         }
         finally
         {
@@ -487,6 +488,48 @@ public class MvpTests
     {
         Assert.AreEqual("Расход сегодня (UTC): 2,01 $\nОстаток: 0,00 $ из 2,00 $",
             BotText.DailyBudget(2.01m, 2m));
+    }
+
+    private static async Task VerifySingleResultGap(MvpStore store)
+    {
+        const long channel = -1001234567888;
+        var first = new Publication(channel, 1);
+        var second = new Publication(channel, 2);
+
+        async Task Index(Publication id, float similarity, string visibleText)
+        {
+            var post = new SourcePost(id, "main", "telegram", "file", "hash", Pipeline, "");
+            Assert.IsTrue(await store.Enqueue(post));
+            var job = await store.Claim([channel], Pipeline);
+            Assert.IsNotNull(job);
+            var vector = new float[1536];
+            vector[0] = similarity;
+            vector[1] = MathF.Sqrt(1 - similarity * similarity);
+            Assert.IsTrue(await store.Complete(job,
+                new Analysis("", visibleText, null, [], ["кот", "окно"], [], "ru"), vector, "test"));
+        }
+
+        await Index(first, 0.358f, "общая надпись");
+        await Index(second, 0.346f, "общая надпись кружка");
+        var queryVector = new float[1536];
+        queryVector[0] = 1;
+        Task<float[]?> Embed() => Task.FromResult<float[]?>(queryVector);
+        var enabled = new SearchThresholds(MinTopResultGap: 0.01);
+
+        async Task<Publication[]> Find(string query, SearchThresholds? limits = null, bool wide = false) =>
+            (await store.Find(query, [channel], Embed, wide: wide, thresholds: limits)).Select(hit => hit.Id).ToArray();
+
+        CollectionAssert.AreEqual(new[] { first, second }, await Find("кот окно"));
+        CollectionAssert.AreEqual(new[] { first }, await Find("кот окно", enabled));
+        // The runner-up is below the normal cosine threshold but still counts for the gap.
+        CollectionAssert.AreEqual(new[] { first, second }, await Find("кот окно", enabled with { MinTopResultGap = 0.02 }));
+        CollectionAssert.AreEqual(await Find("кот окно", wide: true), await Find("кот окно", enabled, wide: true));
+        CollectionAssert.AreEqual(new[] { second, first }, await Find("кружка", enabled));
+        var exact = await store.Find("общая надпись", [channel],
+            () => throw new AssertFailedException("Exact search requests no embedding"), thresholds: enabled);
+        CollectionAssert.AreEqual(new[] { first, second }, exact.Select(hit => hit.Id).ToArray());
+        var fallback = await store.Find("кот окно", [channel], () => Task.FromResult<float[]?>(null), thresholds: enabled);
+        CollectionAssert.AreEqual(new[] { first, second }, fallback.Select(hit => hit.Id).ToArray());
     }
 
     private static async Task VerifyImport(string connection, string root)

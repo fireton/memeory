@@ -192,6 +192,7 @@ Embed the fields together for `semantic`, including the verbatim text, keywords,
 - Normalize Unicode, case, whitespace, line breaks, and punctuation for comparison. Preserve the original transcription. In the lab, verify that an exact phrase in the image takes priority over caption, keyword, and semantic matches. Merge remaining candidates by rank, for example with RRF.
 - Deduplicate proven exact duplicates within scope when SHA-256 is available, accounting for different captions. Keep both when a duplicate is uncertain. For identical content, prefer the main channel.
 - Return up to five results and paginate when needed. Support short single-word queries. Explain when the index is empty or nothing remains after normalization. Reserve scores for diagnostic output such as the CLI debug mode.
+- `Search__MinTopResultGap` optionally reduces a hybrid result list to one image. Its default is zero (disabled). The hybrid winner must also be the semantic winner, score at least 0.35, pass the configured semantic threshold, and beat the second-closest image in scope by the configured cosine gap. Compare the two neighbors before the semantic filter. Exact text searches and `/wide` keep their normal behavior.
 - Evaluate searches by scene description, image text, and reaction context separately. Nearest-neighbor results still depend on the query and the indexed content.
 
 ### 7.1. Search evaluation

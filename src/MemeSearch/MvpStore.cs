@@ -373,7 +373,8 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         var terms = Search.LexicalTerms(normalized);
         var minimumMatches = wide ? 1 : MinimumMatches(terms.Length, thresholds);
         Dictionary<string, SearchHit> hits = [];
-        async Task<(string[] IDs, string[] Exact)> Read(NpgsqlCommand cmd, bool hasExact)
+        async Task<(string[] IDs, string[] Exact)> Read(NpgsqlCommand cmd, bool hasExact,
+            List<(string Id, double Distance)>? neighbors = null)
         {
             await using var owned = cmd;
             await using var rows = await owned.ExecuteReaderAsync();
@@ -386,6 +387,7 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
                     rows.IsDBNull(4) ? null : rows.GetString(4));
                 ids.Add(key);
                 if (hasExact && rows.GetBoolean(5)) exact.Add(key);
+                if (neighbors is not null) neighbors.Add((key, rows.GetDouble(5)));
             }
             return (ids.ToArray(),exact.ToArray());
         }
@@ -400,12 +402,23 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             return words.Exact.Take(limit).Select(id => hits[id]).ToArray();
 
         var embedding = await embed();
+        var distanceLimit = wide ? 2d : 1d - thresholds.CosineSimilarity;
+        List<(string Id, double Distance)>? neighbors = !wide && limit > 1 && thresholds.MinTopResultGap > 0 ? [] : null;
         string[] semantic = embedding is null ? [] : (await Read(Query($"""
-            SELECT {SearchColumns} {SearchSource}
+            SELECT {SearchColumns}, embedding <=> $2::real[]::vector AS distance {SearchSource}
             AND (embedding <=> $2::real[]::vector) <= $3
-            ORDER BY embedding <=> $2::real[]::vector,m.chat_id,m.message_id LIMIT $4
-            """, channels, embedding, wide ? 2d : 1d - thresholds.CosineSimilarity, SemanticCandidateLimit), false)).IDs;
-        return Search.Fuse(words.Exact, semantic, words.IDs).Take(limit).Select(id => hits[id]).ToArray();
+            ORDER BY distance,m.chat_id,m.message_id LIMIT $4
+            """, channels, embedding, neighbors is null ? distanceLimit : 2d, SemanticCandidateLimit),
+            hasExact: false, neighbors)).IDs;
+        if (neighbors is not null)
+            semantic = neighbors.Where(n => n.Distance <= distanceLimit).Select(n => n.Id).ToArray();
+
+        var ranked = Search.Fuse(words.Exact, semantic, words.IDs).Take(limit).ToArray();
+        if (ranked.Length > 1 && neighbors is { Count: >= 2 } && semantic.Length > 0 && ranked[0] == semantic[0] &&
+            neighbors[0].Distance <= 1d - SearchThresholds.DefaultCosineSimilarity &&
+            neighbors[1].Distance - neighbors[0].Distance >= thresholds.MinTopResultGap)
+            return [hits[ranked[0]]];
+        return ranked.Select(id => hits[id]).ToArray();
     }
 
     public ValueTask DisposeAsync() => db.DisposeAsync();

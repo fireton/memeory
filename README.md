@@ -43,6 +43,32 @@ docker compose -f compose.mvp.yaml up -d --build
 
 Compose waits for PostgreSQL and the migrations before starting the bot. The `pgdata` volume survives a regular `docker compose down`. The `health` command checks the database connection and search schema. On startup, the bot checks access to the configured channels. Run one poller per bot token. Use `/stats` to see the queue, spending for the current UTC day, and the remaining daily budget. After a restart, unfinished jobs can be picked up again when their leases expire.
 
+### Environment variables
+
+The values below come from `.env.example` and the Compose configuration. Use a dot for decimals. After editing bot settings, apply them with `docker compose -f compose.mvp.yaml up -d app`.
+
+| Variable | Default | What it controls |
+| --- | --- | --- |
+| `Telegram__BotToken` | Empty, required | Token from `@BotFather` |
+| `Telegram__AllowedUserId` | Empty, required | Numeric ID of the only user who can search and run commands |
+| `Telegram__MainChannelId` | Empty, required | Main meme channel ID, starting with `-100` |
+| `Telegram__BufferChannelId` | Empty | Optional second channel ID |
+| `OpenAI__ApiKey` | Empty | API key for image analysis and semantic search |
+| `OpenAI__VisionModel` | `gpt-4.1` | Model used to analyze images during indexing |
+| `Lab__VisionInputPerMillion` | `2.00` | Estimated price in USD per million input tokens for image analysis |
+| `Lab__VisionOutputPerMillion` | `8.00` | Estimated price in USD per million output tokens for image analysis |
+| `OpenAI__EmbeddingModel` | `text-embedding-3-small` | The embedding model is currently fixed in code |
+| `OpenAI__EmbeddingDimensions` | `1536` | The embedding dimensions are currently fixed in code |
+| `Indexing__Enabled` | `false` | Set `true` to process jobs in the indexing queue |
+| `Indexing__MaxEstimatedCostUsd` | `2` | Estimated daily budget in USD for indexing and search, reset at midnight UTC |
+| `Search__MinLexicalCoverage` | `0.60` | Minimum share of significant query words that must match in regular search |
+| `Search__MinCosineSimilarity` | `0.35` | Minimum cosine similarity for semantic candidates in regular search |
+| `Search__MinTopResultGap` | `0` | Minimum cosine gap required to show just the top image. `0` disables this option |
+| `MEMEORY_POSTGRES_PASSWORD` | Empty, required | Password used when Compose first initializes the PostgreSQL volume |
+| `Storage__StagingPath` | `/data/staging` | Temporary media directory inside the app container. Keep it on the staging volume |
+| `MEMEORY_EXPORT_DIR` | `./.local/exports` | Host directory that Compose mounts read-only at `/import` |
+| `MEMEORY_ENV_FILE` | `.env` | Environment file that Compose loads into the app container |
+
 ### Import channel history
 
 In Telegram Desktop, open the channel and choose **Export chat history** from the `⋯` menu. Select JSON and photos. Put the entire exported folder under `.local/exports/` on the machine running the bot and keep its directory structure. See the [VPS transfer example](docs/deploy-vps.md#5-import-channel-history).
@@ -72,6 +98,8 @@ Send a query to the bot in a private chat.
 For an exact phrase, type the words as they appear on the image and enclose the **whole query** in quotes. Search normalizes case, whitespace, and punctuation. The bot reports when the phrase is absent from recognized text. This search uses no query embedding.
 
 A regular search returns up to five images. It matches words and Russian inflections in the recognized text, keywords, original caption, and scene description. Keyword matches must cover at least 60% of the significant query terms. Semantic matches need a cosine similarity of at least 0.35. Set the thresholds with `Search__MinLexicalCoverage` and `Search__MinCosineSimilarity`. If an unquoted multiword query appears verbatim in the normalized image text, the bot returns those exact matches.
+
+To try single-image results, set `Search__MinTopResultGap=0.02` in `.env`. When a regular hybrid search returns multiple images, the bot keeps the first one only if it also leads by cosine similarity, scores at least 0.35, and beats the next closest indexed image in the selected scope by the configured gap. The comparison includes images below the semantic threshold. `/wide`, quoted searches, and exact multiword matches retain their normal results.
 
 The bot groups results in an album if the files are available and the channel allows forwarding. Keep the export under `.local/exports/` for archived memes. If an album is unavailable, the bot copies images individually. If copying is unavailable, it sends a description and a link. Forward the images using Telegram's built-in controls.
 

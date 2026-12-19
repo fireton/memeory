@@ -51,7 +51,11 @@ public record Candidates(string[] Semantic, string[] Text, string[] Lexical, str
 public record Result(string[] A, string[] B, string[] C, Candidates Candidates,
     string Cache, double EmbeddingMs, double SqlMs, double FusionMs);
 
-public record SearchThresholds(decimal LexicalCoverage = 0.60m, double CosineSimilarity = 0.35);
+public record SearchThresholds(decimal LexicalCoverage = 0.60m,
+    double CosineSimilarity = SearchThresholds.DefaultCosineSimilarity, double MinTopResultGap = 0)
+{
+    public const double DefaultCosineSimilarity = 0.35;
+}
 
 public static class Search
 {

@@ -24,18 +24,19 @@ public static class MvpOptions
 
     public static SearchThresholds GetSearchThresholds()
     {
-        static decimal Read(string key, decimal fallback)
+        static decimal Read(string key, decimal fallback, decimal maximum = 1)
         {
             var raw = Get(key);
             if (raw is null) return fallback;
             if (decimal.TryParse(raw, System.Globalization.NumberStyles.AllowDecimalPoint,
-                System.Globalization.CultureInfo.InvariantCulture, out var value) && value is >= 0 and <= 1)
+                System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 0 && value <= maximum)
                 return value;
-            throw new ArgumentException($"{key} must be between 0 and 1");
+            throw new ArgumentException($"{key} must be between 0 and {maximum}");
         }
         var defaults = new SearchThresholds();
         return new(Read("Search__MinLexicalCoverage", defaults.LexicalCoverage),
-            (double)Read("Search__MinCosineSimilarity", (decimal)defaults.CosineSimilarity));
+            (double)Read("Search__MinCosineSimilarity", (decimal)defaults.CosineSimilarity),
+            (double)Read("Search__MinTopResultGap", (decimal)defaults.MinTopResultGap, maximum: 2));
     }
 }
 
