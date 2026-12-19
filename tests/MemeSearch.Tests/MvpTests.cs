@@ -551,6 +551,14 @@ public class MvpTests
         CollectionAssert.AreEqual(new[] { post.Post.Id }, exact.Select(hit => hit.Id).ToArray());
         var oneWord = await store.Find("смерть", queryVector, [Main]);
         Assert.AreEqual(2, oneWord.Length);
+        Assert.IsTrue(Search.IsQuoted("«Достойная, смерть!»"));
+        Assert.IsTrue(Search.IsQuoted("\"смерть\""));
+        Assert.IsFalse(Search.IsQuoted("«смерть"));
+        var quote = await store.FindQuoted(Search.Normalize("«Достойная, смерть!»"), [Main]);
+        CollectionAssert.AreEqual(new[] { post.Post.Id }, quote.Select(hit => hit.Id).ToArray());
+        Assert.AreEqual(2, (await store.FindQuoted("смерть", [Main])).Length);
+        Assert.IsEmpty(await store.FindQuoted("достойная смерть", [Buffer]));
+        Assert.IsEmpty(await store.FindQuoted("достойной смерти", [Main]));
         var byDescription = await store.Find("два объевшихся кота", vector, [Main]);
         Assert.IsTrue(byDescription.Any(hit => hit.Id == post.Post.Id));
 

@@ -334,6 +334,22 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
             : null;
     }
 
+    public async Task<SearchHit[]> FindQuoted(string normalized, long[] channels, int limit = 5)
+    {
+        if (normalized.Length == 0) return [];
+        await using var cmd = Query($"""
+            SELECT {SearchColumns} {SearchSource}
+            AND strpos(' ' || m.visible || ' ', ' ' || $2 || ' ') > 0
+            ORDER BY m.chat_id,m.message_id LIMIT $3
+            """, channels, normalized, limit);
+        await using var rows = await cmd.ExecuteReaderAsync();
+        List<SearchHit> hits = [];
+        while (await rows.ReadAsync())
+            hits.Add(new(new(rows.GetInt64(0), rows.GetInt32(1)), rows.GetString(2),
+                rows.IsDBNull(3) ? null : rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetString(4)));
+        return hits.ToArray();
+    }
+
     public async Task<SearchHit[]> Find(string normalized, long[] channels, Func<Task<float[]?>> embed,
         int limit = 5, bool wide = false, SearchThresholds? thresholds = null)
     {

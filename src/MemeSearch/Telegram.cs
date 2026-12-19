@@ -143,6 +143,7 @@ public static class BotText
 {
     public const string Help = """
         Напиши, что изображено на меме, процитируй надпись или опиши ситуацию.
+        Возьми запрос в кавычки для точного поиска по надписи, например «хотфикс».
         Чтобы переслать картинку без имени отправителя, выбери «Скрыть имя отправителя» при пересылке.
         /scope main | buffer | all — выбрать канал
         /wide запрос — широкий поиск, до 10 результатов
@@ -152,6 +153,7 @@ public static class BotText
         /reindex ссылка — повторно обработать пост
         """;
     public const string NoResults = "Ничего не найдено.";
+    public const string NoQuoteResults = "Такой фразы в распознанных надписях не нашёл.";
     public const string NoCloseResults = "Близких совпадений не нашёл. Попробуй /wide с тем же запросом.";
     public const string WideUsage = "Напиши /wide и запрос, например /wide смерть.";
     public const string ScoreUsage = "Ответь на картинку командой /score запрос или пришли /score <ссылка на пост> запрос.";

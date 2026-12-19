@@ -110,6 +110,7 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
                 return;
         }
         if (wide) query = argument;
+        var quoted = !wide && Search.IsQuoted(query);
         var normalized = Search.Normalize(query);
         if (normalized.Length == 0 || query.Length > 512)
         {
@@ -118,19 +119,19 @@ public sealed class Bot(MvpStore store, Telegram telegram, long owner, OpenAi? a
         }
         var filter = await SearchChannels();
         var lexicalFallback = false;
-        var hits = await store.Find(normalized, filter, async () =>
+        var hits = quoted ? await store.FindQuoted(normalized, filter) : await store.Find(normalized, filter, async () =>
         {
             var embedding = api is null ? null : (await cache.Get(query, api)).Vector;
             lexicalFallback = embedding is null;
             return embedding;
         }, limit: wide ? 10 : 5, wide: wide, thresholds: thresholds);
-        if (api?.BillingIssue is { } billingIssue)
+        if (!quoted && api?.BillingIssue is { } billingIssue)
             await Reply(lexicalFallback ? $"{BotText.OpenAiBilling(billingIssue)}\n{BotText.Lexical}" : BotText.OpenAiBilling(billingIssue));
         else if (lexicalFallback)
             await Reply(BotText.Lexical);
         if (hits.Length == 0)
         {
-            await Reply(wide ? BotText.NoResults : BotText.NoCloseResults);
+            await Reply(quoted ? BotText.NoQuoteResults : wide ? BotText.NoResults : BotText.NoCloseResults);
             return;
         }
         if (hits.Length > 1 && await TryAlbum(hits, stop)) return;

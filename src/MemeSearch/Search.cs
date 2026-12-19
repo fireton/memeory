@@ -55,6 +55,9 @@ public record SearchThresholds(decimal LexicalCoverage = 0.60m, double CosineSim
 
 public static class Search
 {
+    public static bool IsQuoted(string text) => text.Length >= 2 &&
+        (text[0], text[^1]) is ('"', '"') or ('«', '»') or ('“', '”');
+
     private static readonly HashSet<string> CommonWords = new(StringComparer.Ordinal)
     {
         "а", "в", "во", "до", "за", "и", "из", "или", "к", "ко", "как", "когда", "на", "но",
