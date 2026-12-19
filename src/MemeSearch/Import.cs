@@ -162,10 +162,14 @@ public static class ExportImport
     private static string? PhotoPath(JsonElement msg) => msg.String("photo") ??
         (msg.String("mime_type") is "image/jpeg" or "image/png" or "image/webp" ? msg.String("file") : null);
 
-    public static async Task<Dictionary<Publication, AlbumPhoto>> FindAlbumPhotos(
-        string root, IEnumerable<SearchHit> hits, CancellationToken stop)
+    public static Task<Dictionary<Publication, AlbumPhoto>> FindAlbumPhotos(
+        string root, IEnumerable<SearchHit> hits, CancellationToken stop) =>
+        FindExportPhotos(root, hits.Where(hit => hit.ExportFingerprint is not null)
+            .ToDictionary(hit => hit.Id, hit => hit.ExportFingerprint!), stop);
+
+    private static async Task<Dictionary<Publication, AlbumPhoto>> FindExportPhotos(
+        string root, Dictionary<Publication, string> needed, CancellationToken stop)
     {
-        var needed = hits.Where(hit => hit.ExportFingerprint is not null).ToDictionary(hit => hit.Id);
         Dictionary<Publication, AlbumPhoto> photos = [];
         if (needed.Count == 0 || !Directory.Exists(root)) return photos;
 
@@ -184,12 +188,12 @@ public static class ExportImport
                 foreach (var channel in channels)
                 {
                     var id = new Publication(channel, (int)number);
-                    if (!needed.TryGetValue(id, out var hit)) continue;
+                    if (!needed.TryGetValue(id, out var fingerprint)) continue;
                     var file = RestrictedPath(Path.GetDirectoryName(archive)!, relative);
                     if (!File.Exists(file)) continue;
                     var bytes = await Media.ReadFile(file);
                     var hash = Convert.ToHexString(SHA256.HashData(bytes));
-                    if (!hit.ExportFingerprint!.StartsWith(hash + ":", StringComparison.Ordinal)) continue;
+                    if (!fingerprint.StartsWith(hash + ":", StringComparison.Ordinal)) continue;
                     var extension = Media.Validate(bytes);
                     photos[id] = new(null, bytes, $"meme.{extension}");
                     needed.Remove(id);
@@ -198,6 +202,21 @@ public static class ExportImport
             }
         }
         return photos;
+    }
+
+    public static async Task<bool> Reindex(Publication id, string fingerprint, string root, string staging,
+        string pipeline, MvpStore store)
+    {
+        var photos = await FindExportPhotos(root, new() { [id] = fingerprint }, CancellationToken.None);
+        if (!photos.TryGetValue(id, out var photo) || photo.Bytes is null) return false;
+
+        Directory.CreateDirectory(staging);
+        var locator = Guid.NewGuid().ToString("N") + ".image";
+        var path = Path.Combine(staging, locator);
+        await File.WriteAllBytesAsync(path, photo.Bytes);
+        if (await store.ReindexExport(id, fingerprint, locator, pipeline)) return true;
+        File.Delete(path);
+        return false;
     }
 
     public static async Task<ImportCounts> Run(string export, long channel, string scope, string staging,

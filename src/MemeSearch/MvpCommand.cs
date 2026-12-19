@@ -11,6 +11,7 @@ public static class MvpCommand
         try
         {
             if (args is ["import", ..]) return await Import(args[1..]);
+            if (args is ["reindex", var target]) return await Reindex(target);
             if (args is not (["migrate"] or ["health"] or ["bot"])) return Usage();
             await using var store = new MvpStore(MvpOptions.Required("ConnectionStrings__Memeory"));
             if (args is ["migrate"]) await store.Migrate();
@@ -108,11 +109,45 @@ public static class MvpCommand
         return 0;
     }
 
+    private static async Task<int> Reindex(string target)
+    {
+        Publication id;
+        if (int.TryParse(target, NumberStyles.None, CultureInfo.InvariantCulture, out var message))
+        {
+            if (message == 0) return Usage();
+            id = new(MvpOptions.Main, message);
+        }
+        else if (!target.StartsWith("https://t.me/c/", StringComparison.OrdinalIgnoreCase) ||
+            !Publication.TryParse(target, MvpOptions.Channels.ToDictionary(channel => channel, _ => (string?)null), out id))
+            return Usage();
+
+        await using var store = new MvpStore(MvpOptions.Required("ConnectionStrings__Memeory"));
+        var pipeline = MvpOptions.Pipeline;
+        if (!await store.Reindex(id, pipeline))
+        {
+            var fingerprint = await store.ExportFingerprintForReindex(id);
+            if (fingerprint is null)
+            {
+                Console.Error.WriteLine("No eligible post with that ID. Check the ID, channel and queue status.");
+                return 1;
+            }
+            if (!await ExportImport.Reindex(id, fingerprint, MvpOptions.ExportRoot, MvpOptions.Staging, pipeline, store))
+            {
+                Console.Error.WriteLine("Could not queue the post. Check that the original image is in the channel export and the post is still eligible.");
+                return 1;
+            }
+        }
+
+        Console.WriteLine($"Post {id.Message} queued for reindexing.");
+        return 0;
+    }
+
     public static int Usage()
     {
         Console.WriteLine("Usage: demo | live --allow-paid-api | migrate | health | bot");
         Console.WriteLine("       import [--dry-run]");
         Console.WriteLine("       import --export FILE --channel-id ID --scope main|buffer [--dry-run]");
+        Console.WriteLine("       reindex MESSAGE_ID | https://t.me/c/CHANNEL/MESSAGE_ID");
         return 2;
     }
 }

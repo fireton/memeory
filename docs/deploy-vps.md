@@ -4,23 +4,14 @@
 
 ## 1. Скопировать файлы
 
-Текущий MVP лежит в локальном архиве `.local/deploy/memeory-vps.tar.gz`. После публикации кода в Git вместо архива можно использовать `git clone`.
-
-На компьютере из корня репозитория выполни команду, подставив свой SSH-адрес:
-
-```sh
-scp .local/deploy/memeory-vps.tar.gz USER@VPS:~/
-```
-
-Дальше выполни на VPS под своей учётной записью:
+Клонируй репозиторий на VPS. Для приватного репозитория серверу нужен доступ к нему на GitHub. Если Memeory уже клонирован, используй этот каталог.
 
 ```sh
 docker compose version
 free -h
 df -h .
 
-mkdir -p ~/memeory
-tar -xzf ~/memeory-vps.tar.gz -C ~/memeory
+git clone git@github.com:fireton/memeory.git ~/memeory
 cd ~/memeory
 mkdir -p .local/exports
 ```
@@ -122,4 +113,11 @@ docker compose -f compose.mvp.yaml run --rm app import
 
 ## Остановить или обновить
 
-Обычная команда `docker compose -f compose.mvp.yaml down` сохраняет том PostgreSQL. Опция `--volumes` его удаляет. Сохрани пароль и `.env` при обновлении. После загрузки новой версии в тот же каталог снова выполни `docker compose -f compose.mvp.yaml up -d --build`.
+Для обновления выполни в каталоге установки:
+
+```sh
+git pull --ff-only
+docker compose -f compose.mvp.yaml up -d --build
+```
+
+Обычная команда `docker compose -f compose.mvp.yaml down` сохраняет том PostgreSQL. Опция `--volumes` его удаляет. Сохрани пароль и `.env` при обновлении.

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -521,6 +523,36 @@ public class MvpTests
         Assert.IsTrue(await store.Complete(post, analysis, vector, "configurable-model"));
         Assert.AreEqual(1, (await store.Find("достойная смерть", null, [Main])).Length);
         Assert.AreEqual(0, (await store.Find("достойная смерть", vector, [Buffer])).Length);
+
+        File.Delete(Path.Combine(staging, post.Post.Locator));
+        var fingerprint = await store.ExportFingerprintForReindex(post.Post.Id);
+        Assert.IsNotNull(fingerprint);
+        Assert.IsNull(await store.ExportFingerprintForReindex(new(Buffer, post.Post.Id.Message)));
+        Assert.IsNull(await store.ExportFingerprintForReindex(new(Main, 18)));
+        var cli = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            ArgumentList = { typeof(MvpCommand).Assembly.Location, "reindex", "17" },
+            RedirectStandardOutput = true
+        };
+        cli.Environment["ConnectionStrings__Memeory"] = connection;
+        cli.Environment["Telegram__MainChannelId"] = Main.ToString(CultureInfo.InvariantCulture);
+        cli.Environment["Storage__StagingPath"] = staging;
+        cli.Environment["Storage__ExportPath"] = root;
+        using var command = Process.Start(cli)!;
+        var output = await command.StandardOutput.ReadToEndAsync();
+        await command.WaitForExitAsync();
+        Assert.AreEqual(0, command.ExitCode);
+        StringAssert.Contains(output, "Post 17 queued for reindexing.");
+        Assert.IsFalse(await ExportImport.Reindex(post.Post.Id, fingerprint, root, staging, Pipeline, store));
+        var requeued = await store.Claim([Main], Pipeline);
+        Assert.IsNotNull(requeued);
+        Assert.AreEqual(post.Post.Id, requeued.Post.Id);
+        Assert.AreEqual(post.Post.Caption, requeued.Post.Caption);
+        Assert.AreNotEqual(post.Post.Locator, requeued.Post.Locator);
+        CollectionAssert.AreEqual(new[] { requeued.Post.Locator }, Directory.GetFiles(staging).Select(Path.GetFileName).ToArray());
+        Assert.IsFalse(await store.Complete(post, analysis, vector, "configurable-model"));
+        Assert.IsTrue(await store.Complete(requeued, analysis, vector, "configurable-model"));
+        Assert.IsNull(await store.Claim([Main], Pipeline));
 
         var update = new SourcePost(new(Main, 21),"main","telegram","file","old",Pipeline,"original");
         Assert.IsTrue(await store.Enqueue(update, 10));

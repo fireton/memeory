@@ -216,6 +216,22 @@ public sealed class MvpStore(string connection) : IAsyncDisposable
         return await cmd.ExecuteNonQueryAsync() == 1;
     }
 
+    public async Task<string?> ExportFingerprintForReindex(Publication id) => (string?)await Scalar("""
+        SELECT fingerprint FROM memeory.index_jobs WHERE chat_id=$1 AND message_id=$2
+            AND source='export' AND status IN ('Indexed','Failed')
+        """, id.Chat, id.Message);
+
+    public async Task<bool> ReindexExport(Publication id, string fingerprint, string locator, string pipeline)
+    {
+        await using var cmd = Query("""
+            UPDATE memeory.index_jobs SET status='Pending',revision=revision+1,locator=$4,pipeline=$5,
+                attempts=0,next_attempt=now(),lease_id=NULL,lease_until=NULL,last_error=NULL
+            WHERE chat_id=$1 AND message_id=$2 AND source='export' AND fingerprint=$3
+                AND status IN ('Indexed','Failed')
+            """, id.Chat, id.Message, fingerprint, locator, pipeline);
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
     public async Task<string> Scope(long user) => (string?)await Scalar(
         "SELECT scope FROM memeory.user_settings WHERE user_id=$1", user) ?? "main";
 
