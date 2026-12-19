@@ -1,137 +1,96 @@
 # Memeory
 
-Memeory — личный Telegram-бот для поиска мемов в собственном канале. Он пригодится, когда помнишь картинку или надпись, но потерял пост в истории, или когда нужен мем для ответа в переписке.
+[Русская версия](README.ru.md)
 
-Напиши боту в личку:
+Memeory is a personal Telegram bot for finding memes in your own channel. Use it when you remember an image or a line of text but have lost the original post, or when you need a meme to reply to someone.
 
-- `девушка с кружкой у окна` — поиск по тому, что изображено на картинке.
-- `«хотфикс»` — точный поиск только по распознанным надписям.
-- `когда исправил один баг и появилось ещё три` — поиск подходящей реакции по смыслу.
+Send the bot a private message. Here are some example queries in Russian:
 
-Бот пришлёт найденные картинки, которые можно переслать в другой чат. Если результатов несколько и файлы доступны, он соберёт их в альбом.
+- `девушка с кружкой у окна` finds an image by what's in it (a girl with a mug by a window).
+- `"хотфикс"` looks for the word “hotfix” in text recognized on images.
+- `когда исправил один баг и появилось ещё три` finds a reaction for when fixing one bug creates three more.
 
-Memeory импортирует старые мемы из JSON-экспорта Telegram Desktop и автоматически обновляет индекс при новых публикациях и правках. Бот анализирует изображения, распознаёт надписи и ищет по смыслу и словам. Запросы принимает только от владельца, а исходные посты остаются в канале. При недоступности OpenAI поиск по тексту продолжает работать.
+The bot sends matching images you can forward to another chat. It groups multiple results into an album when the files are available.
 
-## Что нужно для запуска
+Memeory imports older memes from a Telegram Desktop JSON export and updates the index when posts are added or edited. It analyzes images, reads the text on them, and searches by meaning and by words. Only the owner can use the bot, and the original posts stay in the channel. Text search keeps working when OpenAI is unavailable.
 
-Memeory можно запустить **локально на компьютере с Docker** или **на VPS**. Команда запуска одинакова. VPS удобен для круглосуточной работы. При локальном запуске бот доступен, пока компьютер включён, подключён к интернету и контейнеры работают.
+## Prerequisites
 
-- **Docker с Compose v2** (`docker compose`). Подойдёт Docker Desktop на macOS или Windows либо Docker Engine с плагином Compose на Linux. Compose сам запустит PostgreSQL с pgvector, а .NET входит в образ бота.
-- **Бот Telegram и канал с мемами.** Понадобятся токен от `@BotFather`, числовой ID владельца и ID канала. Добавь бота в канал, чтобы он получал новые публикации.
-- **Исходящий HTTPS из контейнера.** Бот сам запрашивает обновления у Telegram через long polling и обращается к OpenAI при индексации и семантическом поиске.
-- **Ключ OpenAI API и активный биллинг** для анализа картинок и поиска по смыслу. Уже проиндексированные надписи доступны для текстового поиска и без ключа.
+Run Memeory **locally with Docker** or **on a VPS**. Both use the same command. A VPS is convenient for keeping the bot online around the clock. A local bot is available while your computer is on, online, and running the containers.
 
-Для импорта старых постов понадобится JSON-экспорт с фотографиями из Telegram Desktop.
+- **Docker with Compose v2** (`docker compose`). Use Docker Desktop on macOS or Windows, or Docker Engine with the Compose plugin on Linux. Compose starts PostgreSQL with pgvector, and the bot image includes .NET.
+- **A Telegram bot and a meme channel.** You'll need the token from `@BotFather`, your numeric user ID, and the channel ID. Add the bot to the channel so it receives new posts.
+- **Outbound HTTPS from the container.** Memeory fetches updates from Telegram through long polling and connects to OpenAI for indexing and semantic search.
+- **An OpenAI API key and active billing** for image analysis and semantic search. You can search previously indexed image text without a key.
 
-## Настройка Memeory
+To import older posts, export the channel as JSON with photos from Telegram Desktop.
 
-Выполни шаги ниже на компьютере или сервере, где будет работать бот. Для VPS есть [пошаговая инструкция деплоя](docs/deploy-vps.md).
+## Set up Memeory
 
-1. Создай бота через `@BotFather` и добавь его в основной канал. Для буферного канала повтори настройку. Боту нужен доступ к публикациям и обновлениям. Если Telegram требует роль администратора, отключи права на публикацию, редактирование и удаление постов.
-2. Скопируй `.env.example` в `.env`. Сгенерируй пароль PostgreSQL командой `openssl rand -hex 32` и запиши его в `MEMEORY_POSTGRES_PASSWORD`. Compose создаст отдельную базу `memeory` в контейнере PostgreSQL с pgvector. Порт базы доступен только внутри сети проекта. Сохрани пароль вместе с настройками. PostgreSQL применяет его при первом создании тома, поэтому изменение `.env` позже не меняет пароль существующей роли.
-3. Заполни `Telegram__BotToken`, `Telegram__AllowedUserId` (числовой ID владельца), `Telegram__MainChannelId` и при необходимости `Telegram__BufferChannelId` (ID вида `-100…`). Создай `.local/exports/` или укажи абсолютный каталог в `MEMEORY_EXPORT_DIR`. Он монтируется в контейнер только для чтения.
-4. Для семантического поиска и индексации задай `OpenAI__ApiKey`. **Модель анализа изображений меняется через `OpenAI__VisionModel`**. По умолчанию используется `gpt-4.1`. Для другой модели укажи её тарифы в `Lab__VisionInputPerMillion` и `Lab__VisionOutputPerMillion`. Модель должна принимать изображения и поддерживать Structured Outputs. Выбор модели сохраняется в метаданных каждой записи. После смены модели новые задания используют её сразу, старые векторы обновляются при повторной индексации.
-5. Включи `Indexing__Enabled=true`, когда выбранные каналы можно обрабатывать через API. Дневной оценочный бюджет хранится в PostgreSQL и действует на анализ и запросы. Настрой его через `Indexing__MaxEstimatedCostUsd`. Бот обрабатывает очередь до исчерпания бюджета и продолжает после полуночи по UTC. Уже начатый вызов может превысить оценку. Если OpenAI сообщает об исчерпании баланса или квоты, бот оставляет задания в очереди, показывает причину в `/stats` и при поиске и пробует снова не чаще раза в минуту. Точные надписи, поиск по словам и доступные кэшированные векторы продолжают работать. Без ключа бот может искать по тексту в существующем индексе.
+Follow these steps on the machine where the bot will run. See the [VPS deployment guide](docs/deploy-vps.md) for a server walkthrough.
 
-Чтобы узнать свой ID, отправь `/start` боту [@userinfobot](https://t.me/userinfobot). Чтобы узнать ID канала, перешли этому боту пробный пост из канала. В `.env` укажи полный ID канала с `-100` в начале. Если в канале отключена пересылка, воспользуйся [способом через своего бота](docs/deploy-vps.md#2-настроить-telegram-и-секреты).
+1. Create a bot through `@BotFather` and add it to your main channel. Repeat for the optional buffer channel. The bot needs to receive posts and updates. If Telegram requires administrator status, leave posting, editing, and deletion permissions disabled.
+2. Copy `.env.example` to `.env`. Generate a PostgreSQL password with `openssl rand -hex 32` and set `MEMEORY_POSTGRES_PASSWORD`. Compose creates the `memeory` database in a dedicated PostgreSQL container with pgvector. The database port is available inside the Compose network. Keep the password with your settings. PostgreSQL applies it when it initializes the volume.
+3. Set `Telegram__BotToken`, `Telegram__AllowedUserId` (your numeric user ID), `Telegram__MainChannelId`, and optionally `Telegram__BufferChannelId`. Channel IDs look like `-100…`. Create `.local/exports/` or set `MEMEORY_EXPORT_DIR` to an absolute path. The container mounts this directory read-only.
+4. Set `OpenAI__ApiKey` for semantic search and indexing. **Set `OpenAI__VisionModel` to change the image analysis model.** The default is `gpt-4.1`. For a different model, set its prices in `Lab__VisionInputPerMillion` and `Lab__VisionOutputPerMillion`. The model must support images and Structured Outputs. Each index entry records the model used. New jobs use the current model, and reindexing refreshes existing vectors.
+5. Set `Indexing__Enabled=true` when the selected channels are cleared for API processing. Set the estimated daily budget with `Indexing__MaxEstimatedCostUsd`. PostgreSQL tracks spending for indexing and search. The bot works through the queue until it reaches the budget and resumes after midnight UTC. An in-flight request can exceed the estimate. If OpenAI reports an exhausted balance or quota, jobs stay queued, the bot explains why in `/stats` and in search replies, and it retries at most once a minute. Exact text search, keyword search, and cached vectors remain available.
+
+To find your user ID, send `/start` to [@userinfobot](https://t.me/userinfobot). For a channel ID, choose **Channel** or **My Channel** from its menu, then pick the channel. Use the full ID starting with `-100` in `.env`. If the channel is unavailable in the picker, [get its ID through your own bot](docs/deploy-vps.md#2-configure-telegram-and-secrets).
 
 ```sh
 docker compose -f compose.mvp.yaml up -d --build
 ```
 
-Compose ждёт готовности PostgreSQL и завершения миграций перед запуском бота. Данные базы лежат в томе `pgdata` и сохраняются при обычном `docker compose down`. Команда `health` проверяет доступ к БД и наличие поисковой таблицы. Старт бота проверяет доступ к настроенным каналам. Для этого токена должен работать один long poller. `/stats` показывает состояние очереди, расход за текущие сутки UTC и остаток дневного бюджета. Перезапуск возобновляет очередь после истечения аренды незавершённого задания.
+Compose waits for PostgreSQL and the migrations before starting the bot. The `pgdata` volume survives a regular `docker compose down`. The `health` command checks the database connection and search schema. On startup, the bot checks access to the configured channels. Run one poller per bot token. Use `/stats` to see the queue, spending for the current UTC day, and the remaining daily budget. After a restart, unfinished jobs can be picked up again when their leases expire.
 
-### Импорт и проверка
+### Import channel history
 
-В Telegram Desktop открой канал и выбери `⋯` → **«Экспорт истории чата»**. Выбери JSON и фотографии. Telegram сам скачает картинки. Положи всю получившуюся папку в `.local/exports/` на компьютере или VPS, где работает бот, сохраняя структуру. [Подробные шаги и пример копирования на VPS](docs/deploy-vps.md#5-импортировать-историю)
+In Telegram Desktop, open the channel and choose **Export chat history** from the `⋯` menu. Select JSON and photos. Put the entire exported folder under `.local/exports/` on the machine running the bot and keep its directory structure. See the [VPS transfer example](docs/deploy-vps.md#5-import-channel-history).
 
-Из каталога Memeory запусти импорт. Он найдёт единственный `result.json` внутри папки экспорта и возьмёт ID основного канала из `Telegram__MainChannelId`.
+Run the import from the Memeory directory. It looks for a single `result.json` in the export directory and uses the channel ID from `Telegram__MainChannelId`.
 
 ```sh
 docker compose -f compose.mvp.yaml run --rm app import --dry-run
 docker compose -f compose.mvp.yaml run --rm app import
 ```
 
-При нескольких архивах или для буферного канала укажи файл, ID и область явно. Например, `import --export /import/Buffer/result.json --channel-id -1001234567890 --scope buffer`.
+For multiple archives or the buffer channel, pass the file, channel ID, and scope explicitly. Example: `import --export /import/Buffer/result.json --channel-id -1001234567890 --scope buffer`.
 
-Первый вызов проверяет архив и ничего не записывает. Второй ставит задания в очередь. Импорт фиксирует ID исходного канала даже у пересланных постов. Уже обработанные файлы той же версии пропускаются. Успешно проиндексированные копии в staging удаляются. Неудачные и вытесненные обновлением копии могут остаться до ручной очистки. Перед очисткой останови бота и сверяй файлы с активными заданиями в `memeory.index_jobs`.
+The dry run checks the archive. The second command queues jobs. The import records channel and post IDs for forwarded posts too. It skips unchanged entries already processed by the same pipeline version. Copies in staging are deleted after successful indexing. Failed or superseded copies may remain. Before cleaning up staging, stop the bot and check the files against active jobs in `memeory.index_jobs`.
 
-## Поиск в Telegram
+## Search in Telegram
 
-Отправь запрос в личный чат с ботом.
+Send a query to the bot in a private chat.
 
-| Запрос | Что делает бот |
+| Query | What it does |
 | --- | --- |
-| `хотфикс` | Ищет по словам и смыслу. |
-| `«хотфикс»` или `"хотфикс"` | Ищет только слово «хотфикс» в распознанных надписях. |
-| `«я вырву тебе глаз»` | Ищет всю последовательность слов подряд в распознанной надписи. |
-| `/wide хотфикс` | Показывает до десяти кандидатов в выбранной области без порогов релевантности. |
+| `хотфикс` | Searches by words and meaning. |
+| `«хотфикс»` or `"хотфикс"` | Looks for the word in text recognized on images. |
+| `«я вырву тебе глаз»` | Looks for the entire sequence of words in the recognized text. |
+| `/wide хотфикс` | Shows up to ten candidates in the current scope without applying relevance thresholds. |
 
-Для поиска по цитате заключи **весь запрос** в кавычки. При сравнении бот нормализует регистр, пробелы и пунктуацию. Если фразы в распознанных надписях нет, бот сообщит об этом. Эмбеддинг для такого запроса не вычисляется.
+For an exact phrase, enclose the **whole query** in quotes. Search normalizes case, whitespace, and punctuation. The bot reports when the phrase is absent from recognized text. This search uses no query embedding.
 
-Обычный поиск возвращает до пяти картинок. Он ищет слова и русские словоформы в надписи, ключевых словах, подписи и описании сцены. Лексическому совпадению нужно покрыть не менее 60% значимых слов, семантическому — набрать косинусное сходство не ниже 0,35. Пороги задаются через `Search__MinLexicalCoverage` и `Search__MinCosineSimilarity`. Если запрос без кавычек из нескольких слов дословно найден в надписи, бот покажет только такие совпадения.
+A regular search returns up to five images. It matches words and Russian inflections in the recognized text, keywords, original caption, and scene description. Keyword matches must cover at least 60% of the significant query terms. Semantic matches need a cosine similarity of at least 0.35. Set the thresholds with `Search__MinLexicalCoverage` and `Search__MinCosineSimilarity`. If an unquoted multiword query appears verbatim in the normalized image text, the bot returns those exact matches.
 
-Несколько картинок приходят одним альбомом, если доступны файлы и канал разрешает пересылку. Для архивных мемов оставь экспорт в `.local/exports`. Если собрать альбом нельзя, бот копирует картинки по одной. Если и копирование недоступно, он присылает описание и ссылку. Картинки можно пересылать штатными средствами Telegram.
+The bot groups results in an album if the files are available and the channel allows forwarding. Keep the export under `.local/exports/` for archived memes. If an album is unavailable, the bot copies images individually. If copying is unavailable, it sends a description and a link. Forward the images using Telegram's built-in controls.
 
-- `/score #3 запрос` проверяет третью картинку последнего альбома. Для более раннего альбома отправь команду в ответ на него. Для одиночной картинки ответь на неё командой `/score запрос`. Бот покажет сохранённое описание, сходство, совпавшие слова и место в выдаче. Можно также указать ссылку на исходный пост или числовой ID.
-- `/scope main|buffer|all` меняет область поиска, `/stats` показывает очередь и расход.
-- `/remove ссылка` исключает мем из индекса. `/reindex ссылка` ставит в очередь публикацию с сохранённым Telegram file ID. Для архивного мема используй [переиндексацию на сервере](#переиндексация-одного-мема).
+- `/score #3 query` checks the third image in the most recent album. For an earlier album, send the command as a reply to it. For a single image, reply with `/score query`. The bot shows the indexed description, similarity, matching words, and rank. You can also specify the original post link or its numeric ID.
+- `/scope main|buffer|all` sets the search scope. `/stats` shows indexing progress and spending.
+- `/remove link` removes a meme from search. `/reindex link` queues a post with a saved Telegram file ID. To refresh an archived meme, [reindex it from the command line](#reindex-one-meme).
 
-## Обслуживание
+## Maintenance
 
-### Переиндексация одного мема
+### Reindex one meme
 
-Команда ниже ставит в очередь публикацию `126` из основного канала. Запусти её из каталога Memeory на сервере, подставив нужный ID.
+From the Memeory directory, run the command below with the relevant post ID. This example queues post `126` from the main channel.
 
 ```sh
 docker compose -f compose.mvp.yaml exec app dotnet MemeSearch.dll reindex 126
 ```
 
-Вместо ID можно передать приватную ссылку формата `https://t.me/c/1234567890/126`. Ссылка работает для основного и буферного каналов из настроек. Для архивного мема в папке экспорта должны быть `result.json` и исходная картинка. Команда ставит в очередь один пост, даже если версия промпта совпадает. Бот обработает его с текущими моделью и промптом в пределах дневного бюджета. Прогресс виден в `/stats`.
+You can also pass a private post link such as `https://t.me/c/1234567890/126` for either configured channel. For an archived meme, keep `result.json` and the original image in the export directory. The command queues one post even if the prompt version is unchanged. The bot processes it with the current model and prompt within the daily budget. Check progress with `/stats`.
 
-Telegram хранит непрочитанные обновления до 24 часов. После более долгого простоя импортируй свежий экспорт. Обычное удаление поста в канале может не дать события боту. Такой мем можно убрать через `/remove`.
+Telegram stores unread updates for up to 24 hours. After a longer outage, import a fresh export. Ordinary post deletions may generate no update for the bot. Use `/remove` to remove such posts from search.
 
-Для резервной копии останови сервис и сохрани дамп базы `pg_dump -Fc` и том staging с незавершёнными файлами. Для восстановления подготовь базу с той же версией pgvector, восстанови дамп и том, затем запусти сервис. Реальные Telegram-интеграции и поведение пересылки ещё нужно проверить с тестовым ботом.
-
-## Исследовательский стенд на macOS или Linux
-
-Понадобятся .NET 10, Docker с Compose, OpenSSL и свободный порт 55432. Из корня проекта выполни команды ниже. Ключи и подписка для демо не нужны.
-
-```sh
-sh scripts/start-lab.sh
-dotnet build
-MEMEORY_TEST_DB=1 dotnet test --no-build
-dotnet run --project src/MemeSearch --no-build -- demo
-```
-
-Скрипт создаёт локальный пароль в `.local/postgres-password` и поднимает PostgreSQL с pgvector на 127.0.0.1:55432. CLI подключается только к локальной базе `memeory_eval`. Таблица с образцами существует в течение сеанса. Для остановки выполни `docker compose down`. Сохрани файл пароля, пока используешь тот же том. Без переменной `MEMEORY_TEST_DB` тест PostgreSQL пропускается.
-
-## Как читать результаты
-
-Промпт просит сохранять исходный алфавит. Для поиска по словам стенд исправляет одну латинскую букву из набора `acdeopxy` в русском слове длиной от трёх букв. Например, `dостойная` сопоставляется с «достойная». Это эвристика, она может затронуть намеренное смешение алфавитов. Исходная расшифровка, входы эмбеддингов и проверка качества распознавания сохраняют различие алфавитов.
-
-В [демо](eval/demo.json) 24 синтетические записи с готовыми описаниями. Первые четыре запроса взяты из [примера с кофе](eval/coffee.json). Векторы демо строятся хешированием слов. Они позволяют проверить механику выдачи, но не измеряют качество моделей.
-
-| Вариант | Источники |
-| --- | --- |
-| A | Вектор общего описания, надписи, смысла, ситуаций, ключевых слов и подписи |
-| B | A и поиск по словам в надписи, ключевых словах и подписи |
-| C | B и дополнительный вектор надписи с её ключевыми словами |
-
-Позиции в консоли начинаются с 1. Дефис означает отсутствие цели в списке. В B и C дословная фраза имеет приоритет, затем списки объединяются по RRF с константой 60. Проверяй первые пять ID в каждом списке.
-
-В первом демо A и B дали 7 попаданий из 7, C дал 6. Для «кофе» запись `coffee` попала в лексические кандидаты через готовое ключевое слово. Для «обед» цель без надписи опустилась с позиции 1 до 20 в C. При совпадении в двух списках другие записи получают два вклада в RRF, даже если сходство с запросом низкое. Это пример риска для C.
-
-В `.local/reports/<режим>-<время UTC>/` сохраняются анализы по порядку изображений с нуля и `report.json`. Поле `cases` следует порядку запросов. В `result` есть исходные кандидаты, итоговые списки, состояние кэша и время этапов. `warm` показывает повторный запрос. SQL и получение эмбеддинга могут выполняться одновременно. `vectorBytes` отражает объём значений колонок без накладных расходов таблицы.
-
-Для запросов с `expectedIds` считается попадание хотя бы одного ожидаемого ID в топ-5. Ситуации с `relevantIds` оценивай вручную. При сбое API без кэшированного вектора остаётся лексическая выдача, такие случаи исключены из сравнения. Кэш хранит до 128 векторов на 10 минут в пределах процесса.
-
-## Прогон с OpenAI API
-
-Этот режим платный. Используй только разрешённые изображения, подписи и запросы. При каждом запуске весь набор обрабатывается заново. Для первого опыта достаточно одного JPEG.
-
-1. Создай `.local/images/`, положи туда JPEG до 10 МБ и скопируй [пример](eval/manifest.example.json) в `.local/manifest.json`. Укажи имена файлов без каталогов. Для эксперимента подготовь до 30 изображений и до 100 запросов. Поле `scope` по умолчанию равно `main`. Для изображения допустим также `buffer`, для запроса ещё и `all`.
-2. Укажи ожидаемую надпись и ключевые слова в `expectedVisibleText` и `expectedKeywords`. Они используются только для оценки. Сверяй `transcriptionMatches`, `missingKeywords` и `lexicalHit` с результатами анализа.
-3. Передай переменные окружения из [.env.example](.env.example) через менеджер секретов или оболочку. CLI сам файл `.env` не читает. Нужны `OpenAI__ApiKey`, `OpenAI__VisionModel` с поддержкой изображений и Structured Outputs, `Lab__VisionInputPerMillion` и `Lab__VisionOutputPerMillion` в долларах за миллион токенов, `Indexing__MaxEstimatedCostUsd` и `Indexing__Enabled=true`. Дробные числа записывай с точкой. Для отдельного прогона стенда можно задать `Indexing__MaxImagesPerRun` ниже 30. Настройки Telegram и строка подключения будущего приложения не используются.
-4. Проверь [тарифы API](https://developers.openai.com/api/docs/pricing). Для стенда зафиксированы text-embedding-3-small, 1536 измерений и оценка 0,02 USD за миллион входных токенов. Лимит проверяется перед следующим вызовом по уже полученной статистике. Последний вызов может превысить оценку.
-5. Запусти `dotnet run --project src/MemeSearch --no-build -- live --allow-paid-api`. Отчёт разделяет стоимость индексации и поиска. При остановке во время индексации сохраняются уже полученные анализы, полный отчёт создаётся только при завершении.
+To make a backup, stop the service, save a database dump with `pg_dump -Fc`, and preserve the staging volume if it holds unfinished jobs. To restore, prepare PostgreSQL with the same pgvector version, restore the dump and volume, then start the service. Telegram integration and forwarding behavior still need testing with a test bot.
